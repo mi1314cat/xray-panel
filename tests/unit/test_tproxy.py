@@ -37,7 +37,7 @@ class TestTproxyRules(unittest.TestCase):
         # bypass mark 与 SSH 端口在捕获之前
         self.assertLess(rules.index("meta mark 0x20232 return"),
                         rules.index("tproxy ip to 127.0.0.1:12345"))
-        self.assertIn("tcp sport { 22, 2222 } return", rules)
+        self.assertIn("tcp sport { 22, 2222, 18090 } return", rules)
         self.assertIn("ip daddr @hard4 return", rules)
         # DNS 捕获在私网 return 之前
         self.assertLess(rules.index("udp dport 53 tproxy"),

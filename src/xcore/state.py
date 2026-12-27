@@ -32,9 +32,12 @@ def atomic_write_json(path: Path, data, mode=0o600):
 
 
 def read_json(path: Path, default=None):
-    if not path.exists():
+    try:
+        if not path.exists():
+            return default
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
         return default
-    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def node_path(node_id: str) -> Path:

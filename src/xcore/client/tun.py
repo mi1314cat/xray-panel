@@ -60,7 +60,8 @@ def get_state():
 
 def save_state(data):
     paths.ensure_client_dirs()
-    state.atomic_write_json(tun_path(), data)
+    # 状态无密钥，0644 让 Web UI（xcore 用户）能读模式
+    state.atomic_write_json(tun_path(), data, mode=0o644)
 
 
 def is_enabled():
@@ -342,7 +343,7 @@ def install_bypass_routes(phys, ipv6_mode):
     for lan in phys.get("lan_cidrs", []):
         cmds.append(["ip", "route", "replace", lan, "dev", dev,
                      "table", str(BYPASS_TABLE)])
-    for sport in ("22", "2222"):
+    for sport in ("22", "2222", "18090"):  # SSH + Web UI 面板回包
         cmds.append(["ip", "rule", "add", "priority",
                      str(BYPASS_PRIORITY), "sport", sport,
                      "table", str(BYPASS_TABLE)])
@@ -355,7 +356,7 @@ def install_bypass_routes(phys, ipv6_mode):
             cmds.append(["ip", "-6", "route", "replace", "default",
                          "via", phys["gateway6"], "dev", dev,
                          "table", str(BYPASS_TABLE)])
-        for sport in ("22", "2222"):
+        for sport in ("22", "2222", "18090"):  # SSH + Web UI 面板回包
             cmds.append(["ip", "-6", "rule", "add", "priority",
                          str(BYPASS_PRIORITY), "sport", sport,
                          "table", str(BYPASS_TABLE)])

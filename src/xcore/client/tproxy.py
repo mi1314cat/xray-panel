@@ -59,7 +59,8 @@ def get_state():
 
 def save_state(data):
     paths.ensure_client_dirs()
-    state.atomic_write_json(tproxy_path(), data)
+    # 状态无密钥，0644 让 Web UI（xcore 用户）能读模式
+    state.atomic_write_json(tproxy_path(), data, mode=0o644)
 
 
 def is_enabled():
@@ -159,7 +160,7 @@ def nft_ruleset(ctx):
     pre, out = [], []
     for chain in (pre, out):
         chain.append(f"        meta mark {bm} return")
-        chain.append("        tcp sport { 22, 2222 } return")
+        chain.append("        tcp sport { 22, 2222, 18090 } return")
         chain.append("        tcp dport { 22, 2222 } return")
         if hard4:
             chain.append("        ip daddr @hard4 return")
