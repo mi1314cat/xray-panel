@@ -420,6 +420,12 @@ def _validate_advanced(p, protocol, transport, security):
         raise ValidationError(
             f"未知 fingerprint: {p['fingerprint']}（支持 "
             f"{'/'.join(sorted(FINGERPRINTS))}）", code="BAD_FINGERPRINT")
+    if security == "reality" and p.get("fingerprint") \
+            and p["fingerprint"] not in ("chrome", "firefox", "safari"):
+        # 官方：REALITY 指纹必须支持 MLKEM，仅 chrome/firefox/safari 保证可用
+        raise ValidationError(
+            "REALITY fingerprint 必须支持 MLKEM，只支持 "
+            "chrome/firefox/safari", code="BAD_FINGERPRINT")
     need(security == "reality", "spider_x", "REALITY")
     if p.get("spider_x") and not str(p["spider_x"]).startswith("/"):
         raise ValidationError("--spider-x 须以 / 开头", code="BAD_ADVANCED_PARAM")
@@ -509,6 +515,10 @@ def _validate_advanced(p, protocol, transport, security):
                 "grpc_initial_windows_size"):
         need(transport == "grpc", key, "gRPC 传输")
     _int_value(p, "grpc_idle_timeout", 0, 86400)
+    if p.get("grpc_idle_timeout") and p["grpc_idle_timeout"] < 10:
+        raise ValidationError(
+            "grpc idle_timeout 设则最小 10 秒（官方）",
+            code="BAD_ADVANCED_PARAM")
     _int_value(p, "grpc_health_check_timeout", 0, 86400)
     _int_value(p, "grpc_initial_windows_size", 0, 2 ** 31 - 1)
     for key in ("grpc_multi_mode", "grpc_permit_without_stream"):
@@ -519,7 +529,7 @@ def _validate_advanced(p, protocol, transport, security):
     _int_value(p, "ws_heartbeat_period", 0, 86400)
     need(transport in ("websocket", "httpupgrade"), "early_data",
          "WebSocket/HTTPUpgrade 传输")
-    _int_value(p, "early_data", 0, 1024 * 1024)
+    _int_value(p, "early_data", 0, 8192)  # 官方推荐 2560，最大 8192
     # Hysteria 拥塞/带宽（字段以官方文档为准，见复审报告）
     for key in ("hy_congestion", "hy_up_mbps", "hy_down_mbps",
                 "hy_udp_idle_timeout"):
