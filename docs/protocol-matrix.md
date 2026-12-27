@@ -15,6 +15,10 @@ landing / 错凭据回落 / 真凭据连通）。TUN 为客户端透明代理层
 
 ## 预置 33 档（旧 30 档 + 2 档回落 + 1 档 WS+ECH 接入）
 
+VLESS 13 档默认开 ENC（VLESS Encryption，ML-KEM-768），唯一例外
+vless-tls-fallback-8443（与 fallbacks 互斥）；`--no-vless-encryption`
+可关。客户端产物/分享链接带 `encryption` 参数。
+
 | 档位 | tier | 内核 | 服务端 | 客户端产物 | 交互 | 非交互 | 实测 |
 |---|---|---|---|---|---|---|---|
 | vless-reality-vision-pq（① REALITY+Vision+ML-KEM+ML-DSA-65） | core | ✓ | ✓ | ✓ link/outbound | 菜单:服务端1/2/4 | ✓ preset | -test 双份 + ML-DSA-65 真连 |
@@ -87,7 +91,7 @@ PRESET_UNSUPPORTED），当前无此类档位。
 | VMess + reality、SOCKS/HTTP + reality、SS 非 raw 传输、hysteria 非 tls | 协议×传输×安全层矩阵外 |
 | ECH 非 tls / ML-DSA-65 非 reality / Encryption 非 vless | 增强项适用范围 |
 
-## 暴露面标签与一键选择（0.6.2）
+## 暴露面标签与一键选择（0.6.3）
 
 每档带 `exposure`（public/cdn/tunnel/loopback/compat）、
 `default_listen`、`recommended`、`risk`，`preset list` 同源输出。

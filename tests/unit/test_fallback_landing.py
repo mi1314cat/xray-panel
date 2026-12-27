@@ -45,6 +45,10 @@ def fake_kernel(directory):
     p = Path(directory) / "xray"
     p.write_text("#!/bin/sh\n"
                  "if [ \"$1\" = version ]; then echo 'Xray 26.12.22 test'; fi\n"
+                 # VLESS 默认开 ENC，建节点需 vlessenc 配对输出
+                 "if [ \"$1\" = vlessenc ]; then echo 'ML-KEM-768'; "
+                 "echo '\"decryption\": \"mlkem768x25519plus.native.600s.fake-dec\"'; "
+                 "echo '\"encryption\": \"mlkem768x25519plus.native.0rtt.fake-enc\"'; fi\n"
                  "exit 0\n")
     p.chmod(0o755)
     return p
@@ -191,7 +195,8 @@ class TestFallbackNodes(FallbackCase):
         self.assertTrue(all(health["trio"].values()))
 
     def test_enable_disable_and_refcount(self):
-        result = self.add_tls_node()
+        # ENC 默认开与 fallbacks 互斥，回落节点须显式关 ENC
+        result = self.add_tls_node(vless_encryption=False)
         node_id = result["node"]["id"]
         out = fallback.enable(node_id)
         self.assertEqual(out["dest"], f"127.0.0.1:{self.landing_port}")

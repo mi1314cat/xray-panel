@@ -1,6 +1,6 @@
 # X Core
 
-独立的 Xray Core 管理项目（当前版本 0.6.2，见 `VERSION`）：统一入口
+独立的 Xray Core 管理项目（当前版本 0.6.3，见 `VERSION`）：统一入口
 `xcore`，交互菜单与非交互 CLI 共用同一套 Python 核心函数，服务端与
 客户端同一程序、按子命令分角色。内核只用 XTLS 官方构建（基线
 v26.12.22，SHA256 校验 + 版本锁定）。
@@ -176,6 +176,12 @@ reserved）。如需使用、修改或分发，请先取得作者许可。
 提示。两个例外是拓扑/内核约束而非默认值：`entry=nginx` 入站必须
 回环（TLS 由 Nginx 终结）；明文 VLESS/Trojan 无 Encryption 时内核
 只允许连私网，公网档拒绝生成。
+
+VLESS 档默认开 ENC（VLESS Encryption，ML-KEM-768 后量子会话加密，
+安全性优先），唯一例外是 `vless-tls-fallback-8443`（与 fallbacks
+互斥，为回落隐蔽保持关）。默认可关：建节点/批量加
+`--no-vless-encryption`，菜单建节点时也可选择关闭；分享链接与
+出站产物带 `encryption` 参数，客户端需支持 ENC 的新内核。
 
 高级可选参数（默认值取官方推荐，用户可改）见
 `docs/integration.md`：XHTTP extra/上下行分离 downloadSettings/xmux/

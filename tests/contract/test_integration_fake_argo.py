@@ -52,6 +52,11 @@ def fake_kernel(directory):
         "  echo 'ECH server keys: '\n"
         "  echo 'ZmFrZS1lY2gtc2VydmVyLWtleXM='\n"
         "  exit 0; fi\n"
+        "if [ \"$1\" = vlessenc ]; then\n"
+        "  echo 'ML-KEM-768'\n"
+        "  echo '\"decryption\": \"mlkem768x25519plus.native.600s.fake-dec\"'\n"
+        "  echo '\"encryption\": \"mlkem768x25519plus.native.0rtt.fake-enc\"'\n"
+        "  exit 0; fi\n"
         "exit 0\n")
     p.chmod(0o755)
     return p

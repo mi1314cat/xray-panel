@@ -60,7 +60,8 @@ NODE_VALUE_OPTS = {
     "--hy-congestion", "--hy-up-mbps", "--hy-down-mbps",
     "--hy-udp-idle-timeout",
 }
-NODE_FLAG_OPTS = {"--fallbacks", "--vless-encryption", "--cdn", "--ech",
+NODE_FLAG_OPTS = {"--fallbacks", "--vless-encryption",
+                  "--no-vless-encryption", "--cdn", "--ech",
                   "--mldsa65", "--auth", "--no-auth",
                   "--xhttp-no-grpc-header", "--xhttp-no-sse-header",
                   "--grpc-multi-mode", "--grpc-permit-without-stream"}
@@ -69,6 +70,13 @@ NODE_FLAG_OPTS = {"--fallbacks", "--vless-encryption", "--cdn", "--ech",
 def _normalize_node_opts(opts):
     if opts.pop("no_auth", None):
         opts["auth"] = False
+    # VLESS 默认开 ENC；--no-vless-encryption 显式关，与开互斥
+    if opts.pop("no_vless_encryption", None):
+        if opts.get("vless_encryption"):
+            raise UsageError(
+                "--vless-encryption 与 --no-vless-encryption 不能同用",
+                code="PARAM_CONFLICT")
+        opts["vless_encryption"] = False
     if opts.get("external_port") is not None:
         try:
             opts["external_port"] = int(opts["external_port"])

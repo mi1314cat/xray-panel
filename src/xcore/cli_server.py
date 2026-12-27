@@ -20,7 +20,8 @@ NODE_ADD_USAGE = """用法: xcore server node add (--preset <档位> | --protoco
       --cert-file --key-file --reality-target --server-names a,b
       --path --host --service-name --xhttp-mode --flow --method
       --entry direct|nginx|tls-fallback --external-port --cdn --ech
-      --mldsa65 --vless-encryption --fallbacks --auth|--no-auth
+      --mldsa65 --vless-encryption|--no-vless-encryption（VLESS 默认开
+      ENC，回落档互斥关） --fallbacks --auth|--no-auth
 高级可选（默认官方推荐，可改）：--fingerprint --spider-x --alpn
       --tls-min-version/--tls-max-version/--cipher-suites
       --xhttp-padding/--xhttp-xmux-max-concurrency

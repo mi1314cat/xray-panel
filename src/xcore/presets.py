@@ -8,7 +8,10 @@ loopback/compat 暴露面标签)、default_listen（默认监听，只是默认�
 supported=False 的档位保留在列表中明示原因，node add 选用时硬报错
 （server/nodes.resolve_params），禁止假支持。参数取向经官方文档复审
 （见复审报告）：XHTTP 只填 path、host 默认不设、extra 高级参数可选；
-REALITY/Vision/ECH/Encryption 按官方字段。sing-box 专有协议
+REALITY/Vision/ECH/Encryption 按官方字段。VLESS 档默认开 ENC
+（VLESS Encryption，ML-KEM-768 后量子会话加密，安全性优先），
+唯一例外 vless-tls-fallback-8443（与 fallbacks 互斥）；默认可关，
+建节点加 --no-vless-encryption。sing-box 专有协议
 （TUIC/AnyTLS/Naive 等）不进预置、不进模型。
 """
 
@@ -47,7 +50,8 @@ _RISK = {
     "http-noauth": "无认证，公网监听等于开放代理（须 --yes 确认）",
     "socks-tls": "默认回环；改公网监听将暴露带认证代理入口",
     "http-tls": "默认回环；改公网监听将暴露带认证代理入口",
-    "vless-tls-fallback-8443": "固定占 8443，与 trojan 回落档互斥二选一",
+    "vless-tls-fallback-8443": "固定占 8443，与 trojan 回落档互斥二选一；"
+                            "ENC 与 fallbacks 互斥，本档为唯一默认不开 ENC 的 VLESS 档",
     "trojan-tls-fallback-8443": "固定占 8443，与 vless 回落档互斥二选一",
 }
 
@@ -71,6 +75,10 @@ def _p(name, title, scene, tier, protocol, transport, security, source,
         "source": source, "supported": True,
     }
     p.update(extras)
+    # VLESS 默认开 ENC（ML-KEM 后量子）；回落档与 fallbacks 互斥保持关。
+    # 只是默认值：--no-vless-encryption 可关（resolve_params 不覆盖显式值）。
+    if protocol == "vless" and not p.get("fallbacks"):
+        p.setdefault("vless_encryption", True)
     return p
 
 
@@ -83,7 +91,7 @@ PRESETS = [
        flow="xtls-rprx-vision", requires=_REALITY_REQ,
        vless_encryption=True, mldsa65=True),
     _p("vless-reality-vision", "隐匿优先 · REALITY + Vision",
-       "core 直连，抗 DPI 强，不依赖域名和证书；与 ① 的区别是无后量子增强",
+       "core 直连，抗 DPI 强，不依赖域名和证书；ENC 默认开，与 ① 的区别是无 ML-DSA-65 握手签名",
        "core", "vless", "raw", "reality", "旧 preset.sh VLESS ②",
        flow="xtls-rprx-vision", requires=_REALITY_REQ),
     _p("vless-encryption-raw", "最轻 · 后量子裸 TCP",
@@ -224,7 +232,7 @@ PRESETS = [
        "自动拉起",
        "core", "vless", "raw", "tls", "新增（真回落）",
        flow="xtls-rprx-vision", entry="tls-fallback", port=8443,
-       requires=_TLS_REQ, fallbacks=True),
+       requires=_TLS_REQ, fallbacks=True, vless_encryption=False),
     _p("trojan-tls-fallback-8443", "TLS 真回落 · Trojan 8443",
        "Xray 在 8443 终结 TLS，错密码/未认证流量 fallbacks 到本机 "
        "landing 真站；需域名证书，landing 自动拉起",

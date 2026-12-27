@@ -261,6 +261,13 @@ def resolve_params(args):
             raise UsageError(
                 "缺少必填参数: " + ", ".join(missing) +
                 "（或使用 --preset <档位>）", code="MISSING_PARAM")
+    # VLESS 默认开 ENC（与预置一致，安全性优先）；回落互斥保持关，
+    # 显式 --no-vless-encryption（False）不覆盖。modify 走已有状态不经此。
+    if params.get("protocol") == "vless" \
+            and params.get("vless_encryption") is None \
+            and not params.get("fallbacks") \
+            and params.get("entry") != "tls-fallback":
+        params["vless_encryption"] = True
     if params.get("server_names") and isinstance(params["server_names"], str):
         params["server_names"] = [s.strip() for s in
                                   params["server_names"].split(",") if s.strip()]

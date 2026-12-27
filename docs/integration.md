@@ -86,7 +86,7 @@ config check→删）。当前缺失能力在 §10 明确标注「待补」，�
 | `--method` | SS 方法，默认 2022-blake3-aes-128-gcm | shadowsocks 用 |
 | `--entry` | direct（默认）/nginx/tls-fallback | 见 §4 拓扑对比 |
 | `--ech` | flag | ECH，仅 security=tls，否则退出 3（`ECH_SECURITY`）；密钥对由内核 `xray tls ech` 现场生成 |
-| `--vless-encryption` | flag | 仅 vless；与 fallbacks 互斥 |
+| `--vless-encryption` / `--no-vless-encryption` | flag | 仅 vless；**默认开**（含全部 VLESS 预置与显式形态），回落档与 fallbacks 互斥保持关；`--no-` 显式关，两 flag 同用退出 2 |
 | `--mldsa65` | flag | 仅 security=reality |
 | `--cdn` | flag | 仅标记 + 校验（只允许 HTTP 类传输、禁 reality），不改变生成结果 |
 | `--fallbacks` | flag | 真回落，仅 VLESS/Trojan+RAW+TLS；landing 自动拉起 |
@@ -198,8 +198,9 @@ xcore --json --yes server node del <id>  # 无 TTY 必须 --yes
 - `mod` 以现有期望状态为底叠加修改项，组合变更走同一校验；
   结果含 `node`/`backup_id`/`health`/`warnings`（无 `products`/
   `resolved_params`，产物路径按 §6 规则拼或再 `show`）。
-  当前限制：增强开关只有正向 flag，**关不掉**已开的
-  ech/cdn/vless-encryption/mldsa65（`--no-ech` 等不存在，退出 2）；
+  当前限制：增强开关除 ENC 外只有正向 flag，**关不掉**已开的
+  ech/cdn/mldsa65（`--no-ech` 等不存在，退出 2）；
+  ENC 可用 `--no-vless-encryption` 关（add/mod/batch 均可）；
   `public_host`/`domain`/`path` 等也无法清空（空值视为不改）。
   需要关开关时删节点重建——待补（§10）。
 - `del` 联动顺序：entry=nginx 节点先摘 Nginx 标记段 → 管线删节点
@@ -374,7 +375,7 @@ xcore --json --yes server node del <id>  # 无 TTY 必须 --yes
 策略路由，不建接口）功能等价、契约一致；同时只能开一个，
 开启一方时另一方开着硬报错退出 3，须先关再开。
 
-## 13. 一键全协议选择与暴露面（0.6.2）
+## 13. 一键全协议选择与暴露面（0.6.3）
 
 ```bash
 # 公网推荐集（默认勾选集）先预览清单与预测端口，再真建

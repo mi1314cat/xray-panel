@@ -20,7 +20,8 @@ from . import nodes
 # （每节点自动分配）；listen 共用时覆盖各档默认监听（显式选择）。
 COMMON_KEYS = ("domain", "cert_file", "key_file", "reality_target",
                "server_names", "public_host", "sni", "host", "cdn",
-               "entry", "external_port", "listen", "yes") \
+               "entry", "external_port", "listen", "yes",
+               "vless_encryption") \
     + nodes.ADVANCED_KEYS
 
 
@@ -53,6 +54,10 @@ def select(args):
 
 def _node_args(args, preset_name, index, seen_names):
     out = {k: args[k] for k in COMMON_KEYS if args.get(k) is not None}
+    # ENC 开关只对 VLESS 档生效，混批时不传给其他协议（校验会硬报错）
+    preset = presets_mod.get_preset(preset_name)
+    if preset and preset["protocol"] != "vless":
+        out.pop("vless_encryption", None)
     out["preset"] = preset_name
     prefix = (args.get("name_prefix") or "").strip()
     name = f"{prefix}-{preset_name}" if prefix else preset_name
@@ -110,7 +115,12 @@ def _preview(batch_args, selected, warnings):
             "name": node_args["name"],
             "listen": node_args.get("listen")
             or preset["default_listen"],
-            "port": port, "risk": preset["risk"]})
+            "port": port, "risk": preset["risk"],
+            # ENC 生效值：显式关优先，否则预置默认（VLESS 开/回落关）
+            "vless_encryption": bool(
+                node_args["vless_encryption"]
+                if node_args.get("vless_encryption") is not None
+                else preset.get("vless_encryption"))})
     return {"dry_run": True, "total": len(planned), "planned": planned,
             "warnings": warnings}
 

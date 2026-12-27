@@ -144,8 +144,9 @@ def _check_combo(node):
     adv = node.get("advanced") or {}
     if adv.get("vless_encryption"):
         raise ValidationError(
-            "fallbacks 与 VLESS Encryption 互斥：该节点已开 Encryption，"
-            "先关闭再启用回落", code="FALLBACK_ENCRYPTION_MUTEX")
+            "fallbacks 与 VLESS Encryption 互斥：该节点已开 ENC"
+            "（VLESS 默认开），先 node mod <id> --no-vless-encryption "
+            "关闭再启用回落", code="FALLBACK_ENCRYPTION_MUTEX")
 
 
 def enable(node_id):

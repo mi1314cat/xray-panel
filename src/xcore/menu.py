@@ -93,9 +93,12 @@ def _preset_lines():
 def _print_presets():
     for i, p in enumerate(_preset_lines(), 1):
         mark = "推荐" if p.get("recommended") else p.get("tier", "")
+        enc = " ENC默认开" if p.get("vless_encryption") else (
+            " ENC关(回落互斥)" if p.get("fallbacks")
+            and p["protocol"] == "vless" else "")
         print(f"{i}) {p['name']}  {p['title']}  "
               f"[{mark}/{p.get('exposure', '')} 默认监听 "
-              f"{p.get('default_listen', '')}] {p['scene']}")
+              f"{p.get('default_listen', '')}{enc}] {p['scene']}")
         if p.get("risk"):
             print(f"    风险: {p['risk']}")
 
@@ -161,6 +164,11 @@ def _server_node_add():
                   "0.0.0.0=公网 127.0.0.1=回环）: ")
     if listen:
         args["listen"] = listen
+    if preset.get("vless_encryption"):
+        off = _ask("ENC（VLESS Encryption 后量子加密）默认开，"
+                   "输入 off 关闭（回车保持开）: ")
+        if off.lower() == "off":
+            args["vless_encryption"] = False
     if preset.get("risk"):
         print(f"风险提示: {preset['risk']}")
     if not _confirm(f"创建服务端节点（档位 {preset['name']}）"):
@@ -244,6 +252,11 @@ def _server_batch_add():
                   "0.0.0.0=全公网 127.0.0.1=全回环）: ")
     if listen:
         args["listen"] = listen
+    if any(p.get("vless_encryption") for p in selected):
+        off = _ask("所选 VLESS 档 ENC 默认开，输入 off 全批关闭"
+                   "（回车保持开）: ")
+        if off.lower() == "off":
+            args["vless_encryption"] = False
     # 先 dry-run 预览清单与端口，再确认
     preview, _ = server_batch.batch_add({**args, "dry_run": True,
                                          "yes": True})
