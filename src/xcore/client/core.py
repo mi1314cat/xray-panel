@@ -30,6 +30,8 @@ DEFAULT_SETTINGS = {
                 "rules": []},
     "dns": {"servers": ["1.1.1.1", "8.8.8.8"],
             "query_strategy": "UseIP"},
+    "dialer": {"enabled": False, "addr": "127.0.0.1:18081",
+               "doh": "https://dns.alidns.com/dns-query"},
 }
 PRIVATE_CIDRS = ["127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12",
                  "192.168.0.0/16", "169.254.0.0/16", "::1/128",
@@ -150,7 +152,14 @@ def node_summary(node):
             "transport": ss.get("method"), "security": ss.get("security"),
             "source": node.get("source", {}).get("type"),
             "current": node["id"] == current_node_id(),
-            "test": node.get("test")}
+            "test": node.get("test"),
+            "use_browser": node.get("use_browser"),
+            "can_use_dialer": _dialer_eligible(node)}
+
+
+def _dialer_eligible(node):
+    from . import dialer as client_dialer
+    return client_dialer.eligible(node)[0]
 
 
 # ---------------------------------------------------------------- 配置生成
@@ -210,6 +219,9 @@ def build_config(node=None, settings=None, tun=None, tproxy=None):
     if node is not None:
         proxy = copy.deepcopy(node["outbound"])
         proxy["tag"] = "proxy"
+        from . import dialer as client_dialer
+        if client_dialer.want(node, settings.get("dialer")):
+            client_dialer.adapt_outbound(proxy)
         outbounds.append(proxy)
     outbounds += [{"protocol": "freedom", "tag": "direct"},
                   {"protocol": "blackhole", "tag": "block"},
@@ -325,7 +337,14 @@ def _systemctl(*args, timeout=30):
                           timeout=timeout)
 
 
-def unit_content(tun_enabled=None):
+def _dialer_active():
+    from . import dialer as client_dialer
+    node_id = current_node_id()
+    node = get_node(node_id) if node_id else None
+    return client_dialer.want(node)
+
+
+def unit_content(tun_enabled=None, dialer_active=None):
     # TUN/TPROXY 模式需 root/CAP_NET_ADMIN；普通模式 xcore 用户。
     # ExecStartPre reconcile：boot 后非 persist 自动关闭、确认超时
     # 清理、残留自检（+ 前缀以 root 执行，锁冲突时让行不阻塞启动）。
@@ -336,6 +355,11 @@ def unit_content(tun_enabled=None):
             client_tproxy.is_enabled()
     user = "root" if tun_enabled else (
         "xcore" if service._user_exists("xcore") else "root")
+    if dialer_active is None:
+        dialer_active = _dialer_active()
+    from . import dialer as client_dialer
+    env_line = (f"Environment=XRAY_BROWSER_DIALER={client_dialer.addr()}\n"
+                if dialer_active else "")
     return f"""[Unit]
 Description=X Core Xray client
 After=network-online.target
@@ -347,7 +371,7 @@ Type=simple
 User={user}
 ExecStartPre=+{paths.home()}/bin/xcore --json client tun reconcile
 ExecStartPre=+{paths.home()}/bin/xcore --json client tproxy reconcile
-ExecStart={paths.kernel_bin()} run -config {config_path()}
+{env_line}ExecStart={paths.kernel_bin()} run -config {config_path()}
 Restart=on-failure
 RestartSec=3
 LimitNOFILE=1048576
@@ -448,7 +472,13 @@ def _restore_last_good():
     service.ensure_user_and_ownership()
     if paths.service_mode() == "systemd" and UNIT_PATH.exists():
         try:
+            if os.geteuid() == 0:
+                install_unit()
             service_action("restart")
+            from . import dialer as client_dialer
+            node_id = current_node_id()
+            cur = get_node(node_id) if node_id else None
+            client_dialer.sync_chromium(client_dialer.want(cur))
         except Exception:  # noqa: BLE001 - 回滚尽力而为，错误由调用方报告
             pass
 
@@ -488,6 +518,22 @@ def _health(settings, verify_node=None):
                 raise RuntimeFailure(
                     "TPROXY 已启用但入站端口未监听",
                     code="HEALTH_FAILED", detail=result)
+        from . import dialer as client_dialer
+        node_id = current_node_id()
+        cur = get_node(node_id) if node_id else None
+        dialer_on = client_dialer.want(cur)
+        result["dialer_active"] = dialer_on
+        if active:
+            # 浏览器跟随 Xray 重启（CSRF token 更换）；不用时停掉省资源
+            result["chromium"] = client_dialer.sync_chromium(dialer_on)
+            if dialer_on:
+                host, _, port = client_dialer.addr().rpartition(":")
+                result["dialer_port_listening"] = service.port_listening(
+                    int(port), host or "127.0.0.1")
+                if not result["dialer_port_listening"]:
+                    raise RuntimeFailure(
+                        "Browser Dialer 通道端口未监听",
+                        code="HEALTH_FAILED", detail=result)
         if client_tun.is_enabled():
             result["tun_iface"] = client_tun.tun_iface_exists()
             result["tun_routes"] = client_tun.routes_via_tun()
@@ -505,7 +551,14 @@ def _health(settings, verify_node=None):
                                  code="HEALTH_FAILED")
         if verify_node is not None and inbound.get("socks_port"):
             from . import probe
-            check = probe.via_socks(int(inbound["socks_port"]))
+            # 浏览器拨号冷启动（Chromium+DoH）需数秒，探针重试等待
+            attempts = 4 if result.get("dialer_active") else 1
+            check = {}
+            for i in range(attempts):
+                check = probe.via_socks(int(inbound["socks_port"]))
+                if check.get("ok") or i == attempts - 1:
+                    break
+                time.sleep(3)
             result["probe"] = check
             if not check.get("ok"):
                 raise RuntimeFailure(
@@ -566,6 +619,11 @@ def apply(node=None, settings=None, label="apply", verify=False,
                 save_state(new_state)
             save_settings(settings)
             service.ensure_user_and_ownership()
+            if paths.service_mode() == "systemd" and os.geteuid() == 0 \
+                    and UNIT_PATH.exists():
+                # env 是进程级的：每次 apply 同步单元（带/不带
+                # XRAY_BROWSER_DIALER），切换到不支持节点自动停浏览器
+                install_unit()
             health = _health(settings,
                              verify_node=node if verify else None)
         except Exception as e:
@@ -591,7 +649,7 @@ def apply_current(label="apply", verify=False):
 
 SNAPSHOT_ITEMS = ("nodes", "config.json", "state.json", "settings.json",
                   "subscriptions.json", "last-good", "tun.json",
-                  "tproxy.json")
+                  "tproxy.json")  # dialer 开关在 settings.json 内
 
 
 def make_backup(label="manual"):

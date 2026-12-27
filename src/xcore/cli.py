@@ -28,6 +28,7 @@ from .client import core as client_core
 from .client import subscriptions as client_subs
 from .client import tproxy as client_tproxy
 from .client import tun as client_tun
+from .client import dialer as client_dialer
 from .client import webui as client_webui
 from .errors import UsageError, XCoreError
 from .server import fallback as server_fallback
@@ -63,6 +64,7 @@ USAGE = """用法: xcore [--json] [--yes] [--dry-run] <命令> [参数]
   client inbound show|set         本地 SOCKS/HTTP 入口（默认回环）
   client routing show|set         路由模式 proxy|direct|rule
   client dns show|set
+  client dialer enable|disable|status  Browser Dialer（Chromium 完成 TLS/ECH，默认关）
   client webui start|stop|restart|status|logs  私有 Web UI（默认 127.0.0.1:18090）
   client tun enable|disable|status|confirm  透明代理 TUN（默认不接管，启用后须 confirm）
   client tproxy enable|disable|status|confirm  透明代理 TPROXY（与 TUN 互斥，默认不接管）
@@ -146,6 +148,7 @@ def _client_status():
                 "current_node_id": client_core.current_node_id(),
                 "subscriptions": len(client_subs.list_subscriptions()),
                 "webui": client_webui.status(),
+                "dialer": client_dialer.status(),
                 "tun": client_tun.status(),
                 "tproxy": client_tproxy.status()}
     except Exception as e:  # noqa: BLE001

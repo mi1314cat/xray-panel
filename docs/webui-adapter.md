@@ -43,7 +43,10 @@ HttpOnly Cookie 会话；后端动作全部经子进程调用
 | 入口端口 | `client inbound set --socks-port/--http-port` |
 | 面板端口 | 写 panel.env 后重启自身 |
 
-Browser Dialer 为可选组件，默认关闭（`XCORE_BROWSER_DIALER=off`）；
+Browser Dialer 已移植：仅支持的节点（VLESS+WS/XHTTP 非 REALITY、域名地址）
+卡片显示「原生连接 / 用浏览器连接」分段，浏览器负责 TLS 与 ECH；
+切换到不支持节点或原生自动关 Chromium。核心开关
+`xcore client dialer enable|disable|status`，默认关，需预装 chromium。
 显式开启还需通过内存资源检查，且新客户端尚无 Chromium 拨号运行时，
 启用时如实报错。旧客户端独有功能（节点分组、局域网分享、本机接管
 清理、多出站、ECH 工具、简易出站等）新核心未提供，面板动作如实

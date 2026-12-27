@@ -159,7 +159,7 @@ def sudoers_content() -> str:
     TUN 命令参数形态固定，通配仅限 enable 的 --ipv6/--persist 尾参。"""
     xcore_bin = paths.home() / "bin" / "xcore"
     return f"""# X Core Web UI: 面板以 xcore 用户运行，只放行启停单元与 TUN 开关
-xcore ALL=(root) NOPASSWD: /usr/bin/systemctl start xcore-client.service, /usr/bin/systemctl stop xcore-client.service, /usr/bin/systemctl restart xcore-client.service, /usr/bin/systemctl start xcore-webui.service, /usr/bin/systemctl stop xcore-webui.service, /usr/bin/systemctl restart xcore-webui.service, {xcore_bin} --json --yes client tun enable, {xcore_bin} --json --yes client tun enable *, {xcore_bin} --json --yes client tun disable, {xcore_bin} --json --yes client tun confirm, {xcore_bin} --json --yes client tproxy enable, {xcore_bin} --json --yes client tproxy enable *, {xcore_bin} --json --yes client tproxy disable, {xcore_bin} --json --yes client tproxy confirm
+xcore ALL=(root) NOPASSWD: /usr/bin/systemctl start xcore-client.service, /usr/bin/systemctl stop xcore-client.service, /usr/bin/systemctl restart xcore-client.service, /usr/bin/systemctl start xcore-webui.service, /usr/bin/systemctl stop xcore-webui.service, /usr/bin/systemctl restart xcore-webui.service, {xcore_bin} --json --yes client tun enable, {xcore_bin} --json --yes client tun enable *, {xcore_bin} --json --yes client tun disable, {xcore_bin} --json --yes client tun confirm, {xcore_bin} --json --yes client tproxy enable, {xcore_bin} --json --yes client tproxy enable *, {xcore_bin} --json --yes client tproxy disable, {xcore_bin} --json --yes client tproxy confirm, {xcore_bin} --json --yes client dialer enable, {xcore_bin} --json --yes client dialer disable, {xcore_bin} --json --yes client node browser *
 """
 
 

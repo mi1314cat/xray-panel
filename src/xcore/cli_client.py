@@ -7,6 +7,7 @@ from . import paths, service
 
 from .cli_common import _read_json_file, _require_yes, parse_opts
 from .client import core as client_core
+from .client import dialer as client_dialer
 from .client import nodes as client_nodes
 from .client import subscriptions as client_subs
 from .client import tproxy as client_tproxy
@@ -35,7 +36,7 @@ def client_cmd(argv, yes, dry_run=False):
     if not argv:
         raise UsageError(
             "用法: xcore client node|subscription|service|inbound|"
-            "routing|dns|webui|tun|tproxy ...", code="MISSING_PARAM")
+            "routing|dns|webui|tun|tproxy|dialer ...", code="MISSING_PARAM")
     domain, rest = argv[0], argv[1:]
     if domain == "node":
         return client_node_cmd(rest, yes)
@@ -67,6 +68,8 @@ def client_cmd(argv, yes, dry_run=False):
         return client_tun_cmd(rest, yes)
     if domain == "tproxy":
         return client_tproxy_cmd(rest, yes)
+    if domain == "dialer":
+        return client_dialer_cmd(rest, yes)
     raise UsageError(f"未知 client 子命令: {domain}",
                      code="UNKNOWN_COMMAND")
 
@@ -74,7 +77,7 @@ def client_cmd(argv, yes, dry_run=False):
 def client_node_cmd(argv, yes):
     if not argv:
         raise UsageError(
-            "用法: xcore client node add|del|list|show|rename|switch|test",
+"用法: xcore client node add|del|list|show|rename|switch|test|browser",
             code="MISSING_PARAM")
     action, rest = argv[0], argv[1:]
     if action == "add":
@@ -128,6 +131,12 @@ def client_node_cmd(argv, yes):
             return client_nodes.rename_node(node_id, opts.get("name"))
         return client_nodes.switch_node(
             node_id, verify=not opts.get("no_verify"))
+    if action == "browser":
+        if len(rest) != 2 or rest[1] not in ("on", "off", "auto"):
+            raise UsageError(
+                "用法: xcore client node browser <id> on|off|auto",
+                code="MISSING_PARAM")
+        return client_dialer.set_node_browser(rest[0], rest[1])
     raise UsageError(f"未知 node 子命令: {action}", code="UNKNOWN_COMMAND")
 
 
@@ -430,4 +439,39 @@ def client_tproxy_cmd(argv, yes):
             ipv6=opts.get("ipv6"), persist=bool(opts.get("persist")),
             confirm_minutes=confirm_minutes, port=port)
     raise UsageError(f"未知 tproxy 子命令: {action}",
+                     code="UNKNOWN_COMMAND")
+
+
+def client_dialer_cmd(argv, yes):
+    if not argv:
+        raise UsageError(
+            "用法: xcore client dialer enable|disable|status",
+            code="MISSING_PARAM")
+    action, rest = argv[0], argv[1:]
+    action = {"start": "enable", "stop": "disable"}.get(action, action)
+    if action == "enable":
+        from .cli_common import parse_opts as _po
+        opts, pos = _po(rest, {"--doh", "--host-map"})
+        if pos:
+            raise UsageError(f"未知参数: {pos[0]}", code="UNKNOWN_OPTION")
+        host_map = None
+        if opts.get("host_map"):
+            host_map = {}
+            for pair in opts["host_map"].split(","):
+                domain, _, ip = pair.partition("=")
+                if not domain or not ip:
+                    raise UsageError("--host-map 形如 域名=IP[,域名=IP]",
+                                     code="BAD_PARAM")
+                host_map[domain] = ip
+        return client_dialer.enable(doh=opts.get("doh"),
+                                     host_map=host_map)
+    if rest:
+        raise UsageError(f"未知参数: {rest[0]}", code="UNKNOWN_OPTION")
+    if action == "status":
+        return client_dialer.status()
+    if action == "disable":
+        return client_dialer.disable()
+    if action == "run-browser":
+        return client_dialer.run_browser()
+    raise UsageError(f"未知 dialer 子命令: {action}",
                      code="UNKNOWN_COMMAND")

@@ -20,6 +20,7 @@ from .server import share as server_share
 from .client import core as client_core
 from .client import nodes as client_nodes
 from .client import subscriptions as client_subs
+from .client import dialer as client_dialer
 from .client import tproxy as client_tproxy
 from .client import tun as client_tun
 from .client import webui as client_webui
@@ -596,6 +597,12 @@ MENU = [
          _client_tproxy_confirm),
         ("TPROXY 关闭恢复", "client tproxy disable",
          _client_tproxy_disable),
+        ("Browser Dialer 状态", "client dialer status",
+         lambda: _dump(client_dialer.status())),
+        ("Browser Dialer 启用（浏览器完成 TLS/ECH）",
+         "client dialer enable", lambda: _dump(client_dialer.enable())),
+        ("Browser Dialer 关闭", "client dialer disable",
+         lambda: _dump(client_dialer.disable())),
     ]),
     ("系统", [
         ("全局状态", "status", _system_status),

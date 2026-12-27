@@ -38,7 +38,7 @@ from .errors import RuntimeFailure, UsageError, ValidationError
 # kernel-only 只删跑内核的 server/client 单元，分享/landing/webui 保留）
 ALL_UNITS = ("xcore-server.service", "xcore-client.service",
              "xcore-share.service", "xcore-landing.service",
-             "xcore-webui.service", "xcore-cert.timer",
+             "xcore-webui.service", "xcore-dialer.service", "xcore-cert.timer",
              "xcore-health.timer")
 KERNEL_UNITS = ("xcore-server.service", "xcore-client.service")
 PROGRAM_ITEMS = ("bin", "src", "landing", "VERSION", "install.sh", "README.md", "docs")

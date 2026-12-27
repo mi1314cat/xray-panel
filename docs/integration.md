@@ -426,3 +426,10 @@ xcore --json server batch add --exposure public,cdn
 | `--grpc-authority` / `--grpc-multi-mode` / `--grpc-idle-timeout` / `--grpc-health-check-timeout` / `--grpc-permit-without-stream` / `--grpc-initial-windows-size` | gRPC | 官方 GRPCObject |
 | `--ws-heartbeat-period` / `--early-data` | WS / WS+HTTPUpgrade | heartbeatPeriod / ?ed= |
 | `--hy-congestion reno\|bbr\|brutal\|force-brutal` / `--hy-up-mbps` / `--hy-down-mbps` / `--hy-udp-idle-timeout` | Hysteria | finalmask.quicParams；up/down 以客户端视角，服务端生成交换；brutal 须带宽 |
+
+## Browser Dialer（客户端）
+
+`xcore --json client dialer enable|disable|status`，默认关；逐节点
+`xcore client node browser <id> on|off|auto`。仅 VLESS+WS/XHTTP
+（packet-up/auto）非 REALITY、域名地址节点适用，Chromium 完成 TLS/ECH；
+切到不支持节点自动停浏览器。状态 JSON 含 enabled/active/chromium_active。
