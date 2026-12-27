@@ -432,4 +432,7 @@ xcore --json server batch add --exposure public,cdn
 `xcore --json client dialer enable|disable|status`，默认关；逐节点
 `xcore client node browser <id> on|off|auto`。仅 VLESS+WS/XHTTP
 （packet-up/auto）非 REALITY、域名地址节点适用，Chromium 完成 TLS/ECH；
-切到不支持节点自动停浏览器。状态 JSON 含 enabled/active/chromium_active。
+切到不支持节点自动停浏览器。状态 JSON 含 enabled/active/chromium_active/ech_mode/warnings。
+默认无 host-map 走域名解析经 CDN 吃真 ECH（外层 SNI=cloudflare-ech.com）；
+`--host-map` 为显式备选，此模式 SNI 明文、ECH 不生效并警示，`--no-host-map` 清除。
+服务端 ECH public_name=cloudflare-ech.com（官方默认），旧节点 modify 自动迁移。

@@ -269,16 +269,54 @@ def mldsa65_pair():
     return seed, verify
 
 
+# ECH public_name（外层 SNI）策略：用 Xray 官方 `xray tls ech` 的默认值
+# cloudflare-ech.com（与 Cloudflare 真 ECH 的外层 SNI 相同，混入大流量池）。
+# 绝不能设为节点域名本身——外层 SNI 明文等于真实域名，ECH 隐蔽收益为零
+# （2026-12-27 抓包实证）。RFC 9849: public_name 是 client-facing server
+# 的掩护名，客户端放进外层 ClientHello SNI。
+DEFAULT_ECH_PUBLIC_NAME = "cloudflare-ech.com"
+
+
+def ech_public_name(config_list):
+    """解析 base64 ECHConfigList 的首个 public_name；解析失败返回 None。
+
+    结构（RFC 9849）：ECHConfigList = uint16 长度 + ECHConfig[]；
+    ECHConfig = version u16 + length u16 + contents{config_id u8, kem u16,
+    public_key u16len+bytes, cipher_suites u16len+bytes,
+    maximum_name_length u8, public_name u8len+bytes, extensions}。
+    """
+    import base64
+    try:
+        raw = base64.b64decode(str(config_list or ""), validate=True)
+        if len(raw) < 4:
+            return None
+        total = int.from_bytes(raw[0:2], "big")
+        body = raw[2:2 + total]
+        if len(body) < 4:
+            return None
+        length = int.from_bytes(body[2:4], "big")
+        c = body[4:4 + length]
+        pos = 1 + 2  # config_id + kem_id
+        pk_len = int.from_bytes(c[pos:pos + 2], "big"); pos += 2 + pk_len
+        cs_len = int.from_bytes(c[pos:pos + 2], "big"); pos += 2 + cs_len
+        pos += 1  # maximum_name_length
+        name_len = c[pos]; pos += 1
+        return c[pos:pos + name_len].decode("ascii")
+    except Exception:
+        return None
+
+
 def ech_pair(server_name=None):
     """`xray tls ech` 生成 ECH 配对，返回 (ech_config_list, ech_server_keys)。
 
     ech_config_list 入客户端 tlsSettings.echConfigList / 分享链接 ech 参数；
     ech_server_keys 入服务端 tlsSettings.echServerKeys（秘密）。内核不在
     加载期校验该值，故必须保证来自本函数、不得手填。
+    server_name 是 ECH public_name（外层 SNI 掩护名），默认官方
+    cloudflare-ech.com；调用方不得传节点域名本身。
     """
-    args = ["tls", "ech"]
-    if server_name:
-        args += ["--serverName", server_name]
+    args = ["tls", "ech", "--serverName",
+            server_name or DEFAULT_ECH_PUBLIC_NAME]
     text = _keygen(args, "ECH 密钥")
     lines = [ln.strip() for ln in text.splitlines()]
     config_list = server_keys = None

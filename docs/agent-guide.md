@@ -212,11 +212,18 @@ sha256。菜单同样不收密钥文本：客户端新增节点只收链接文�
 `XCORE_WEBUI_PANEL` / `XCORE_UPDATE_SOURCE`。
 行为开关：`XCORE_JSON=1` / `XCORE_YES=1`（等价全局开关，Agent 仍应
 显式传参）/ `XCORE_SERVICE_MODE=none`（隔离测试，跳过 systemd 操作）/
-`xcore --json client dialer enable [--doh <url>] [--host-map 域名=IP] | disable | status`：
+`xcore --json client dialer enable [--doh <url>] [--host-map 域名=IP|--no-host-map] | disable | status`：
 Browser Dialer，默认关。启用后仅 VLESS+WS/XHTTP（XHTTP 限 packet-up/auto）非 REALITY
 且地址为域名的节点走真实 Chromium 完成 TLS/ECH（Secure DNS/DoH 取 ECH）；
 `xcore client node browser <id> on|off|auto` 逐节点标记。切换到不支持/原生节点
-自动停 Chromium 省资源。需预装 chromium。域名经 CDN 代理时用 --host-map 直达源站。
+自动停 Chromium 省资源。需预装 chromium。
+真 ECH 默认路径（抓包实证）：域名经 Cloudflare 代理、浏览器走域名解析、无 host-map，
+外层 SNI=cloudflare-ech.com、真实域名只在加密内层。`--host-map` 直达源站是显式备选，
+此模式 SNI 明文、ECH 不生效（绕过 DNS 只发 GREASE），status/enable 以
+`ech_mode=host-map-plaintext` + warnings 警示；`--no-host-map` 清除回到真 ECH。
+服务端自有 ECH 的 public_name 用官方默认 cloudflare-ech.com，绝不设为节点域名本身
+（外层 SNI 明文=真实域名）；旧节点 modify 时自动重新生成配对迁移，客户端产物
+`echConfigList` 随之更新、需重新分发，`security_params.ech_public_name` 可查。
 `XCORE_BROWSER_DIALER`（默认 off）。
 工具路径覆盖（测试/特殊部署）：`XCORE_OPENSSL` / `XCORE_ACME_SH` /
 `XCORE_CERTBOT` / `XCORE_NGINX_BIN` / `XCORE_NGINX_CONF_ROOTS` /

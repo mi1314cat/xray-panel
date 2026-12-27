@@ -100,14 +100,22 @@ def _ensure_extras(cred, params, node):
     else:
         cred.pop("mldsa65_seed", None)
     if params.get("ech"):
+        # public_name 必须是掩护名（官方默认 cloudflare-ech.com），不能是
+        # 节点域名本身（外层 SNI 明文=真实域名，隐蔽收益为零）。旧节点
+        # 若 public_name==域名，modify 时自动重新生成配对迁移（客户端
+        # 产物 echConfigList 随之更新，需重新分发）。
+        real_name = (params.get("sni") or params.get("domain") or "").lower()
+        old_public = kernel.ech_public_name(old_sp.get("ech_config_list"))
         if not cred.get("ech_server_keys") \
-                or not old_sp.get("ech_config_list"):
-            config_list, server_keys = kernel.ech_pair(
-                params.get("sni") or params.get("domain"))
+                or not old_sp.get("ech_config_list") \
+                or not old_public or old_public.lower() == real_name:
+            config_list, server_keys = kernel.ech_pair()
             cred["ech_server_keys"] = server_keys
             public["ech_config_list"] = config_list
+            public["ech_public_name"] = kernel.DEFAULT_ECH_PUBLIC_NAME
         else:
             public["ech_config_list"] = old_sp["ech_config_list"]
+            public["ech_public_name"] = old_public
     else:
         cred.pop("ech_server_keys", None)
     return cred, public
@@ -175,6 +183,8 @@ def _build_node(params, existing=None):
         security_params["mldsa65_verify"] = public["mldsa65_verify"]
     if public.get("ech_config_list"):
         security_params["ech_config_list"] = public["ech_config_list"]
+        if public.get("ech_public_name"):
+            security_params["ech_public_name"] = public["ech_public_name"]
 
     transport_params = {}
     if params["transport"] in ("xhttp", "websocket", "httpupgrade"):

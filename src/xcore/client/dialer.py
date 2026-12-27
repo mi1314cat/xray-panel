@@ -11,6 +11,10 @@ TLS 由浏览器完成——真实浏览器指纹，ECH 由 Chromium 经 Secure 
 （stream-up/stream-one 内核未实现浏览器双向流，会永久挂住）；
 地址必须是域名（SNI==Host==address）。
 节点 use_browser: True=用 / False=原生 / 缺省=自动（支持就用）。
+真 ECH 路径（抓包实证）：域名经 Cloudflare 代理 + 浏览器走域名解析
+（Secure DNS 取 HTTPS 记录）+ 无 host-map 时，外层 SNI=cloudflare-ech.com、
+真实域名只在加密内层。host-map 绕过 DNS 会使 Chromium 只发 GREASE、
+真实域名 SNI 明文——仅作显式备选并警示，默认绝不带。
 全局开关默认关；切换到不支持/原生节点时自动停 Chromium 省资源
 （env 是进程级的：不带 env 重启 Xray + 停浏览器，缺一不可，
 否则 ws/xhttp 出站被交给不存在的浏览器且 dialTask 无超时永久挂住）。
@@ -33,6 +37,9 @@ TRANSPORTS = {"websocket", "xhttp"}
 BAD_XHTTP_MODES = {"stream-up", "stream-one", "streamup", "streamone"}
 BROWSERS = ("chromium", "chromium-browser", "google-chrome",
             "google-chrome-stable")
+HOST_MAP_WARNING = ("host-map 模式：此模式 SNI 明文、ECH 不生效"
+                    "（绕过 DNS 使 Chromium 只发 GREASE，真实域名明文可见）；"
+                    "真 ECH 请去掉 host-map、走域名解析经 CDN 拓扑")
 
 
 def browser_bin():
@@ -239,8 +246,9 @@ def run_browser():
             f"http://{addr()}/"]
     host_map = settings().get("host_map") or {}
     if host_map:
-        # 域名经 CDN 代理时浏览器需直达源站：MAP 域名到源站 IP，
-        # SNI/证书校验仍用域名。切勿映射 DoH 域名（旧事故）。
+        # 显式备选：直达源站绕过 CDN。代价：绕过 DNS 使 Chromium 拿不到
+        # HTTPS 记录，只发 GREASE，真实域名 SNI 明文、ECH 不生效。
+        # 默认路径不带 host-map，走域名解析吃真 ECH。切勿映射 DoH 域名。
         rules = ",".join(f"MAP {d} {ip}" for d, ip in host_map.items())
         args.insert(-1, f"--host-resolver-rules={rules}")
     os.execv(browser, args)
@@ -258,9 +266,12 @@ def status():
         out = subprocess.run([browser, "--version"], capture_output=True,
                              text=True, timeout=15)
         version = (out.stdout or out.stderr).strip()
+    host_map = settings().get("host_map") or {}
     return {"enabled": is_enabled(), "addr": addr(),
             "doh": settings().get("doh") or DEFAULT_DOH,
-            "host_map": settings().get("host_map") or {},
+            "host_map": host_map,
+            "ech_mode": "host-map-plaintext" if host_map else "real-ech",
+            "warnings": [HOST_MAP_WARNING] if host_map else [],
             "current_node_id": node_id,
             "current_eligible": ok, "eligible_reason": reason,
             "active": want(node),
@@ -286,12 +297,13 @@ def enable(doh=None, host_map=None):
             code="DIALER_BROWSER_MISSING")
     from . import core
     previous = is_enabled()
-    if doh or host_map:
+    if doh or host_map is not None:
+        # host_map={} 表示显式清除、回到真 ECH 默认路径；None=不改动
         from . import core as _core
         cfg = _core.get_settings()
         if doh:
             cfg.setdefault("dialer", {})["doh"] = doh
-        if host_map:
+        if host_map is not None:
             cfg.setdefault("dialer", {})["host_map"] = host_map
         _core.save_settings(cfg)
     _set_enabled(True)

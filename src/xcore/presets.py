@@ -107,7 +107,7 @@ PRESETS = [
     _p("vless-xhttp-tls-ech-pq", "CDN + ECH + 后量子",
        "XHTTP + TLS + ECH（ClientHello 加密，真实 SNI 不外泄）+ "
        "ML-KEM-768；走橙云时防域名字面探测，需可信证书；ECH 密钥对"
-       "由 xray tls ech 现场生成，客户端产物带 echConfigList",
+       "由 xray tls ech 现场生成（public_name=cloudflare-ech.com 掩护名），客户端产物带 echConfigList",
        "cdn", "vless", "xhttp", "tls", "旧 preset.sh VLESS ⑤",
        requires=_TLS_REQ, vless_encryption=True, ech=True),
     _p("vless-xhttp-reality-stream-up", "REALITY + XHTTP 上下行分离",

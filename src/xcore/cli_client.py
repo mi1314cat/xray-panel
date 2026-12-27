@@ -451,10 +451,12 @@ def client_dialer_cmd(argv, yes):
     action = {"start": "enable", "stop": "disable"}.get(action, action)
     if action == "enable":
         from .cli_common import parse_opts as _po
-        opts, pos = _po(rest, {"--doh", "--host-map"})
+        opts, pos = _po(rest, {"--doh", "--host-map"}, {"--no-host-map"})
         if pos:
             raise UsageError(f"未知参数: {pos[0]}", code="UNKNOWN_OPTION")
         host_map = None
+        if opts.get("no_host_map"):
+            host_map = {}  # 清除 host-map，回到真 ECH 默认路径
         if opts.get("host_map"):
             host_map = {}
             for pair in opts["host_map"].split(","):
