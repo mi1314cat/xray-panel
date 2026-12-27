@@ -91,10 +91,14 @@ class FakeShareService:
             def do_GET(self):
                 if self.path == "/api/v1/health":
                     return self._json(200, {"status": "ok", "version": "fake",
+                                            "api_version": 1,
                                             "port": outer.port,
+                                            "scheme": "http", "tls": False,
+                                            "public_base": "",
+                                            "admin_configured": True,
                                             "providers": {}})
                 if not self._auth_ok():
-                    return self._json(401, {"error": "unauthorized"})
+                    return self._json(401, {"error": "unauthorized", "code": "UNAUTHORIZED"})
                 if self.path.startswith("/api/v1/shares?"):
                     recs = [r for r in outer.records.values()
                             if r["provider"] == "xray"]
@@ -105,16 +109,23 @@ class FakeShareService:
 
             def do_POST(self):
                 if not self._auth_ok():
-                    return self._json(401, {"error": "unauthorized"})
+                    return self._json(401, {"error": "unauthorized", "code": "UNAUTHORIZED"})
                 length = int(self.headers.get("Content-Length", 0))
                 data = json.loads(self.rfile.read(length) or b"{}")
                 token = _secrets.token_hex(16)
+                ttl = data.get("ttl", 0)
                 rec = {"token": token, "provider": data["provider"],
                        "type": data["type"], "content": data["content"],
                        "meta": data.get("meta", {}),
-                       "created_at": 1, "expires_at": 0,
+                       "created_at": 1,
+                       "expires_at": (1000000000 + ttl) if ttl else 0,
                        "max_uses": data.get("max_uses", 0),
-                       "used_count": 0, "enabled": True,
+                       "used_count": 0,
+                       "remaining_uses": (data.get("max_uses") or None),
+                       "enabled": True, "state": "active",
+                       "content_type": data.get("content_type"),
+                       "content_bytes": len(data["content"]),
+                       "content_sha256": "0" * 64,
                        "url_path": f"/share/{token}", "url": "",
                        "last_used_at": 0}
                 outer.records[token] = rec
@@ -122,7 +133,7 @@ class FakeShareService:
 
             def do_PUT(self):
                 if not self._auth_ok():
-                    return self._json(401, {"error": "unauthorized"})
+                    return self._json(401, {"error": "unauthorized", "code": "UNAUTHORIZED"})
                 token = self.path.split("/")[4].split("?")[0]
                 length = int(self.headers.get("Content-Length", 0))
                 data = json.loads(self.rfile.read(length) or b"{}")
@@ -135,7 +146,7 @@ class FakeShareService:
 
             def do_DELETE(self):
                 if not self._auth_ok():
-                    return self._json(401, {"error": "unauthorized"})
+                    return self._json(401, {"error": "unauthorized", "code": "UNAUTHORIZED"})
                 token = self.path.split("/")[4].split("?")[0]
                 if outer.records.pop(token, None) is None:
                     return self._json(404, {"error": "not found"})

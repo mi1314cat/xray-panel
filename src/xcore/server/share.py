@@ -5,8 +5,13 @@ X Core 不自带分享服务进程：内容生成是内核自己的事（读 out
 （proxy-share-service，默认 9443，provider 隔离，管理 API 需 Bearer
 且只接受回环来源）。本模块只是它的客户端适配器。
 
-发现顺序：XCORE_SHARE_SERVICE_URL > 端口文件
-/run/proxy-share-service/port（公共服务端口回避后写入）> 9443。
+两个 base 永不混用：
+- admin_base（管理 API，恒回环）：XCORE_SHARE_ADMIN_URL >
+  XCORE_SHARE_SERVICE_URL（兼容别名，host 非回环硬报错）> 端口文件
+  /run/proxy-share-service/port > env 文件 SHARE_PORT > 9443。
+- public_base（只拼分享链接，https 域名）：XCORE_SHARE_PUBLIC_BASE >
+  SHARE_PUBLIC_BASE > /etc/proxy-share-service/env 的 SHARE_PUBLIC_BASE >
+  health.public_base / 记录 url > admin_base+url_path（回环+警告）。
 管理令牌：XCORE_SHARE_ADMIN_TOKEN 环境变量，或
 XCORE_SHARE_ADMIN_TOKEN_FILE（默认 /etc/proxy-share-service/admin.token）
 文件读取；绝不走 argv、不入仓、不记日志。
@@ -18,7 +23,10 @@ import json
 import os
 import urllib.error
 import urllib.parse
+import re
+import time
 import urllib.request
+import uuid
 from pathlib import Path
 
 from .. import paths, state
@@ -29,23 +37,101 @@ FORMATS = ("base64", "plain", "json")
 DEFAULT_PORT = 9443
 PORT_FILE = "/run/proxy-share-service/port"
 ADMIN_TOKEN_FILE = "/etc/proxy-share-service/admin.token"
+ENV_FILE = "/etc/proxy-share-service/env"
+_LABEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")
 
 
 def provider() -> str:
-    return os.environ.get("XCORE_SHARE_PROVIDER", "xray")
+    p = os.environ.get("XCORE_SHARE_PROVIDER", "xray").strip()
+    if not _LABEL_RE.match(p):
+        raise ValidationError(
+            f"XCORE_SHARE_PROVIDER 非法: {p!r}（字母数字开头，只含 ._-，≤32）",
+            code="BAD_SHARE_PROVIDER")
+    return p
 
 
-def service_base() -> str:
-    url = os.environ.get("XCORE_SHARE_SERVICE_URL", "").strip().rstrip("/")
+def _env_file_values() -> dict:
+    path = os.environ.get("XCORE_SHARE_ENV_FILE", ENV_FILE)
+    out = {}
+    try:
+        for line in Path(path).read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                out[k.strip()] = v.strip()
+    except OSError:
+        pass
+    return out
+
+
+def _is_loopback_host(host) -> bool:
+    h = (host or "").strip().strip("[]").lower()
+    return h == "localhost" or h == "::1" or h.startswith("127.") \
+        or h.startswith("::ffff:127.")
+
+
+def admin_base() -> str:
+    """管理 API 地址：恒回环。显式配置非回环 host 硬报错——
+    管理令牌绝不经公网域名发送（反代只放行 /share/ 时还会直接 404）。"""
+    url = (os.environ.get("XCORE_SHARE_ADMIN_URL", "").strip()
+           or os.environ.get("XCORE_SHARE_SERVICE_URL", "").strip()).rstrip("/")
     if url:
+        u = urllib.parse.urlsplit(url)
+        if u.scheme not in ("http", "https") or not u.hostname:
+            raise ValidationError(f"分享服务管理地址不合法: {url!r}",
+                                  code="BAD_SHARE_ADMIN_URL")
+        if not _is_loopback_host(u.hostname):
+            raise ValidationError(
+                f"分享服务管理地址必须是回环地址，收到 {url!r}；"
+                "公开域名请配 XCORE_SHARE_PUBLIC_BASE（只拼链接），"
+                "管理 API 恒走 127.0.0.1",
+                code="SHARE_ADMIN_URL_NOT_LOOPBACK")
         return url
-    port = DEFAULT_PORT
+    port = None
     try:
         port = int(Path(os.environ.get(
             "XCORE_SHARE_PORT_FILE", PORT_FILE)).read_text().strip())
     except (OSError, ValueError):
         pass
-    return f"http://127.0.0.1:{port}"
+    if not port:
+        try:
+            port = int(_env_file_values().get("SHARE_PORT", ""))
+        except ValueError:
+            port = None
+    return f"http://127.0.0.1:{port or DEFAULT_PORT}"
+
+
+def service_base() -> str:
+    """兼容别名：恒为 admin_base（管理面），不再兼作公开链接前缀。"""
+    return admin_base()
+
+
+def _validate_public_base(value, source):
+    v = (value or "").strip().rstrip("/")
+    if not v:
+        return ""
+    u = urllib.parse.urlsplit(v)
+    if (u.scheme not in ("http", "https") or not u.hostname
+            or u.username or u.password or u.query or u.fragment
+            or (u.scheme == "http" and not _is_loopback_host(u.hostname))):
+        raise ValidationError(
+            f"公开 base 不合法（{source}）: {v!r}；应为 https://域名",
+            code="BAD_SHARE_PUBLIC_BASE")
+    return v
+
+
+def public_base(health=None) -> str:
+    """公开链接前缀发现：显式变量 > 服务 env 文件 > health.public_base。"""
+    for var in ("XCORE_SHARE_PUBLIC_BASE", "SHARE_PUBLIC_BASE"):
+        v = os.environ.get(var, "").strip()
+        if v:
+            return _validate_public_base(v, var)
+    v = _env_file_values().get("SHARE_PUBLIC_BASE", "")
+    if v:
+        return _validate_public_base(v, "SHARE_PUBLIC_BASE(env file)")
+    if health and health.get("public_base"):
+        return _validate_public_base(health["public_base"], "health.public_base")
+    return ""
 
 
 def _admin_token() -> str:
@@ -68,10 +154,13 @@ def _admin_token() -> str:
     return token
 
 
-def _request(method, path, body=None, admin=True, timeout=10):
-    url = service_base() + path
+def _request(method, path, body=None, admin=True, timeout=10, headers_extra=None):
+    base = admin_base()
+    url = base + path
     data = None
     headers = {"Accept": "application/json"}
+    if headers_extra:
+        headers.update(headers_extra)
     if body is not None:
         data = json.dumps(body).encode("utf-8")
         headers["Content-Type"] = "application/json"
@@ -82,42 +171,102 @@ def _request(method, path, body=None, admin=True, timeout=10):
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8", "replace")
-            return resp.status, (json.loads(raw) if raw else {})
+            if not raw:
+                return resp.status, {}
+            try:
+                payload = json.loads(raw)
+            except json.JSONDecodeError:
+                raise RuntimeFailure(
+                    f"公共分享服务返回非 JSON 响应（{method} {path}）",
+                    code="SHARE_BAD_RESPONSE",
+                    detail={"http_status": resp.status, "retryable": False})
+            if not isinstance(payload, dict):
+                raise RuntimeFailure(
+                    f"公共分享服务返回结构异常（{method} {path}）",
+                    code="SHARE_BAD_RESPONSE",
+                    detail={"http_status": resp.status, "retryable": False})
+            return resp.status, payload
     except urllib.error.HTTPError as e:
         raw = e.read().decode("utf-8", "replace")
         try:
             payload = json.loads(raw) if raw else {}
         except json.JSONDecodeError:
             payload = {"error": raw[:200]}
+        if not isinstance(payload, dict):
+            payload = {"error": str(payload)[:200]}
+        svc_code = payload.get("code")
+        detail = {"http_status": e.code, "service_code": svc_code,
+                  "retryable": e.code >= 500}
+        for k in ("field", "fields", "limit", "allowed"):
+            if k in payload:
+                detail[k] = payload[k]
+        msg = (f"公共分享服务 {method} {path} 失败 HTTP {e.code}"
+               f"{'/' + svc_code if svc_code else ''}: "
+               f"{payload.get('error', payload)}")
         if e.code == 404:
-            raise NotFoundError(
-                f"公共分享服务返回 404: {payload.get('error', 'not found')}",
-                code="SHARE_NOT_FOUND")
-        raise RuntimeFailure(
-            f"公共分享服务 {method} {path} 失败 HTTP {e.code}: "
-            f"{payload.get('error', payload)}",
-            code="SHARE_SERVICE_ERROR")
+            raise NotFoundError(msg, code="SHARE_NOT_FOUND", detail=detail)
+        if e.code in (400, 409, 413):
+            raise ValidationError(
+                msg, code="SHARE_CONFLICT" if e.code == 409
+                else "SHARE_VALIDATION", detail=detail)
+        if e.code in (401, 403):
+            raise RuntimeFailure(msg, code="SHARE_UNAUTHORIZED", detail=detail)
+        raise RuntimeFailure(msg, code="SHARE_SERVICE_ERROR", detail=detail)
     except (urllib.error.URLError, OSError) as e:
         raise RuntimeFailure(
-            f"公共分享服务不可达（{service_base()}）: {e}；"
+            f"公共分享服务不可达（{base}）: {e}；"
             "X Core 不自带分享服务，请先启动 proxy-share-service",
-            code="SHARE_SERVICE_UNREACHABLE")
+            code="SHARE_SERVICE_UNREACHABLE",
+            detail={"retryable": True})
 
 
 def status():
-    """公共分享服务健康状态（公开 health 接口，无需令牌）。"""
+    """健康状态恒走回环管理面；公开面探活单独字段、失败不影响 active。"""
     try:
-        _, health = _request("GET", "/api/v1/health", admin=False,
-                             timeout=5)
-    except RuntimeFailure as e:
+        base = admin_base()
+    except ValidationError as e:
         return {"service": "proxy-share-service", "active": False,
-                "base": service_base(), "provider": provider(),
-                "error": e.message}
-    return {"service": "proxy-share-service", "active": True,
-            "base": service_base(), "provider": provider(),
-            "version": health.get("version"),
-            "port": health.get("port"),
-            "providers": health.get("providers", {})}
+                "admin_base": None, "provider": None, "error": e.message,
+                "warnings": [e.message]}
+    try:
+        _, health = _request("GET", "/api/v1/health", admin=False, timeout=5)
+    except Exception as e:  # noqa: BLE001 - status 不抛，报 inactive
+        return {"service": "proxy-share-service", "active": False,
+                "base": base, "admin_base": base, "provider": provider(),
+                "error": getattr(e, "message", str(e)), "warnings": []}
+    warnings = []
+    try:
+        pub = public_base(health)
+    except ValidationError as e:
+        pub = ""
+        warnings.append(e.message)
+    if not pub:
+        warnings.append("未配置公开 base（SHARE_PUBLIC_BASE），"
+                        "分享链接为回环地址，公网不可达")
+    result = {"service": "proxy-share-service", "active": True,
+              "base": base, "admin_base": base, "public_base": pub or None,
+              "provider": provider(),
+              "version": health.get("version"),
+              "api_version": health.get("api_version"),
+              "port": health.get("port"),
+              "scheme": health.get("scheme"), "tls": health.get("tls"),
+              "admin_configured": health.get("admin_configured"),
+              "providers": health.get("providers", {}),
+              "warnings": warnings}
+    if health.get("api_version") not in (None, 1):
+        warnings.append(f"分享服务 api_version={health.get('api_version')}，"
+                        "适配器按 v1 编写，可能不兼容")
+    if pub and os.environ.get("XCORE_SHARE_PUBLIC_CHECK") == "1":
+        try:
+            req = urllib.request.Request(pub + "/api/v1/health",
+                                         headers={"Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=3) as resp:
+                result["public_status"] = {"ok": resp.status == 200,
+                                           "http_status": resp.status}
+        except Exception as e:  # noqa: BLE001
+            result["public_status"] = {"ok": False, "error": str(e)}
+            warnings.append(f"公开面 health 探活失败: {e}")
+    return result
 
 
 def start(explicit_port=None):
@@ -194,8 +343,30 @@ def export_share(id_or_token=None, fmt="base64", node_ids=None):
 
 # ---------------------------------------------------------------- CRUD 适配
 
-def _public(rec):
+def _public(rec, pub=None):
     meta = rec.get("meta") or {}
+    if pub is None:
+        try:
+            pub = public_base()
+        except ValidationError:
+            pub = ""
+    url_path = rec.get("url_path") or (
+        f"/share/{rec['token']}" if rec.get("token") else None)
+    if pub and url_path:
+        url = pub + url_path
+    elif rec.get("url"):
+        url = rec["url"]
+    elif url_path:
+        url = admin_base() + url_path
+    else:
+        url = None
+    max_uses = rec.get("max_uses") or None
+    uses = rec.get("used_count", 0) or 0
+    remaining = rec.get("remaining_uses")
+    if remaining is None and max_uses:
+        remaining = max(0, max_uses - uses)
+    state = rec.get("state") or rec.get("status") or (
+        "active" if rec.get("enabled", True) else "disabled")
     return {
         "id": rec.get("token"),
         "token": rec.get("token"),
@@ -204,16 +375,25 @@ def _public(rec):
         "name": meta.get("name"),
         "node_ids": meta.get("node_ids"),
         "format": meta.get("format"),
+        "meta": meta,
         "created_at": rec.get("created_at"),
         "expires_at": rec.get("expires_at") or None,
-        "max_uses": rec.get("max_uses") or None,
-        "uses": rec.get("used_count", 0),
-        "remaining_uses": rec.get("remaining_uses"),
-        "status": rec.get("status") or (
-            "active" if rec.get("enabled", True) else "disabled"),
-        "url_path": rec.get("url_path"),
-        "url": rec.get("url") or (
-            service_base() + rec["url_path"] if rec.get("url_path") else None),
+        "max_uses": max_uses,
+        "uses": uses,
+        "used_count": uses,
+        "remaining_uses": remaining,
+        "enabled": rec.get("enabled", True),
+        "state": state,
+        "status": state,
+        "content_type": rec.get("content_type"),
+        "content_bytes": rec.get("content_bytes"),
+        "content_sha256": rec.get("content_sha256"),
+        "url_path": url_path,
+        "url": url,
+        "url_is_loopback": bool(url) and _is_loopback_host(
+            urllib.parse.urlsplit(url).hostname),
+        "admin_base": admin_base(),
+        "public_base": pub or None,
         "last_used_at": rec.get("last_used_at") or None,
     }
 
@@ -226,6 +406,13 @@ def create_share(node_ids=None, ttl_hours=None, max_uses=None, name=None,
                                   or ttl_hours <= 0):
         raise ValidationError(f"ttl_hours 必须为正数: {ttl_hours!r}",
                               code="BAD_TTL")
+    ttl_seconds = 0
+    if ttl_hours:
+        if ttl_hours * 3600 < 1:
+            raise ValidationError(
+                f"ttl_hours 太小（{ttl_hours!r} 小时 < 1 秒），拒绝截断成永久分享",
+                code="BAD_TTL")
+        ttl_seconds = max(1, round(ttl_hours * 3600))
     if max_uses is not None and (isinstance(max_uses, bool)
                                  or not isinstance(max_uses, int)
                                  or max_uses <= 0):
@@ -260,24 +447,39 @@ def create_share(node_ids=None, ttl_hours=None, max_uses=None, name=None,
         "content": content,
         "content_encoding": "utf-8",
         "content_type": "text/plain; charset=utf-8",
-        "ttl": int(ttl_hours * 3600) if ttl_hours else 0,
+        "ttl": ttl_seconds,
         "max_uses": max_uses or 0,
         "meta": {"name": name, "node_ids": [i for i, _ in pairs],
                  "format": fmt, "source": "xcore"},
     }
-    _, rec = _request("POST", "/api/v1/shares", body=body)
+    # 幂等键 + 有限重试：超时/5xx 重试不会造重复链接（服务端重放原记录）
+    idem = uuid.uuid4().hex
+    try:
+        _, rec = _request("POST", "/api/v1/shares", body=body,
+                          headers_extra={"Idempotency-Key": idem})
+    except (RuntimeFailure,) as e:
+        if not (e.detail or {}).get("retryable"):
+            raise
+        time.sleep(0.3)
+        _, rec = _request("POST", "/api/v1/shares", body=body,
+                          headers_extra={"Idempotency-Key": idem})
     result = _public(rec)
+    result["idempotent_replay"] = bool(rec.get("idempotent_replay"))
+    if result.get("url_is_loopback"):
+        warnings.append("分享 url 为回环地址：未配置公开 base"
+                        "（SHARE_PUBLIC_BASE），公网不可达")
     result.update({
         "resolved_node_ids": [i for i, _ in pairs],
         "warnings": warnings,
-        "service_base": service_base(),
+        "service_base": admin_base(),
+        "admin_base": admin_base(),
         "subscription_path": rec.get("url_path"),
         "note": "内容为创建时快照，存于公共 Share-Service；"
                 "节点变更后需重新创建或更新分享" + (
                     "；当前 url 为回环地址，公网访问需为公共 Share-Service "
-                    "配置公开反代/公开 base（XCORE_SHARE_SERVICE_URL）"
-                    if "127.0.0.1" in service_base() or
-                    "localhost" in service_base() else ""),
+                    "配置 https 反代并设置 SHARE_PUBLIC_BASE"
+                    "（或 XCORE_SHARE_PUBLIC_BASE）"
+                    if result.get("url_is_loopback") else ""),
     })
     return result
 
@@ -285,7 +487,11 @@ def create_share(node_ids=None, ttl_hours=None, max_uses=None, name=None,
 def list_shares():
     q = urllib.parse.urlencode({"provider": provider()})
     _, payload = _request("GET", f"/api/v1/shares?{q}")
-    return [_public(r) for r in payload.get("shares", [])]
+    try:
+        pub = public_base()
+    except ValidationError:
+        pub = ""
+    return [_public(r, pub) for r in payload.get("shares", [])]
 
 
 def revoke_share(share_id):
@@ -301,7 +507,7 @@ def prune_missing_nodes():
     """删节点联动：更新公共服务中引用已删节点的分享内容快照；
     集合变空则删除分享。公共服务不可达时如实报告不阻断删节点。"""
     known = set(_current_node_ids())
-    pruned, revoked = {}, []
+    pruned, revoked, errors = {}, [], []
     try:
         shares = list_shares()
     except Exception as e:  # noqa: BLE001 - 联动失败不阻断主流程
@@ -315,23 +521,35 @@ def prune_missing_nodes():
         if not removed:
             continue
         remaining = [i for i in ids if i in known]
-        pruned[rec["id"]] = removed
         try:
             if not remaining:
                 revoke_share(rec["id"])
                 revoked.append(rec["id"])
+                pruned[rec["id"]] = removed
             else:
                 pairs, _ = _read_links(remaining)
+                if not pairs:
+                    errors.append(
+                        f"分享 {rec['id']} 剩余节点链接产物缺失，未更新")
+                    continue
                 fmt = rec.get("format") or "base64"
                 q = urllib.parse.urlencode({"provider": provider()})
                 token = urllib.parse.quote(str(rec["id"]), safe="")
+                meta = dict(rec.get("meta") or {})
+                meta.update({"name": rec.get("name"),
+                             "node_ids": remaining, "format": fmt,
+                             "source": "xcore"})
                 _request("PUT", f"/api/v1/shares/{token}?{q}", body={
                     "provider": provider(),
                     "content": _format_links(pairs, fmt),
-                    "meta": {"name": rec.get("name"),
-                             "node_ids": remaining, "format": fmt,
-                             "source": "xcore"}})
+                    "meta": meta})
+                pruned[rec["id"]] = removed
         except Exception as e:  # noqa: BLE001
-            pruned.setdefault("_errors", []).append(str(e))
-    return {"pruned": pruned, "revoked": revoked,
-            "changed": bool(pruned)}
+            errors.append(str(e))
+    result = {"pruned": pruned, "revoked": revoked,
+              "changed": bool(pruned)}
+    if errors:
+        result["warnings"] = errors
+        result["pruned"] = dict(pruned)
+        result["pruned"]["_errors"] = errors
+    return result

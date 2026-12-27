@@ -78,7 +78,7 @@ entry=nginx 节点只建回环入站（19000 段），location 插入必须另�
 
 ## 分享/订阅（内容本地生成，存入公共 Share-Service）
 
-- `xcore --json server share create [--nodes id1,id2] [--ttl-hours 24] [--max-uses 5]`
+- `xcore --json server share create [--nodes id1,id2] [--ttl-hours 24] [--max-uses 5] [--format base64|plain|json]`
   （内容快照交公共 Share-Service，provider=xray；管理令牌经
   XCORE_SHARE_ADMIN_TOKEN 或令牌文件注入，不走 argv）
 - `xcore --json server share list` / `--yes server share revoke <id>`
@@ -200,14 +200,25 @@ argv 直接退出 2（`SECRET_IN_ARGV`）。客户端侧含凭据的输入只经
 | `server node add --cert-file/--key-file <文件>` | TLS 证书/私钥路径（只传路径，内容不经 argv） |
 
 查询输出凭据脱敏；服务端分享链接在 `$XCORE_SERVER_ROOT/out/<id>.link`
-（0600），分享令牌明文只在 `share create` 时显示一次，服务端只存
-sha256。菜单同样不收密钥文本：客户端新增节点只收链接文件路径。
+（0600）。分享令牌是公开链接凭据：`share list` 每次都返回 token/url，
+Share-Service 服务端以 0600 记录文件明文保存（不是只存 sha256），
+不要把 list 输出当公开信息。菜单同样不收密钥文本：客户端新增节点
+只收链接文件路径。
+
+分享 base 分工：管理 API 恒走回环（`XCORE_SHARE_ADMIN_URL` /
+`XCORE_SHARE_SERVICE_URL` 兼容别名，非回环 host 硬报错）；公开链接
+前缀走 `XCORE_SHARE_PUBLIC_BASE` > `SHARE_PUBLIC_BASE` >
+`/etc/proxy-share-service/env` 的 `SHARE_PUBLIC_BASE` > health，
+未配置时 url 为回环地址并带 warning。挂 https 域名只改公开 base，
+绝不把管理地址改成域名。
 
 ## 环境变量
 
 路径与部署：`XCORE_HOME`（默认 `/opt/x-core`）/ `XCORE_SERVER_ROOT` /
 `XCORE_CLIENT_ROOT` / `XCORE_KERNEL_BIN` / `XCORE_PUBLIC_HOST` /
-`XCORE_CERT_DIRS` / `XCORE_SHARE_PORT` / `XCORE_SHARE_ADDR` /
+`XCORE_CERT_DIRS` / `XCORE_SHARE_ADMIN_URL` / `XCORE_SHARE_SERVICE_URL` /
+`XCORE_SHARE_PUBLIC_BASE` / `XCORE_SHARE_PROVIDER` /
+`XCORE_SHARE_ADMIN_TOKEN(_FILE)` / `XCORE_SHARE_PORT_FILE` /
 `XCORE_LANDING_PORT` / `XCORE_LANDING_TEMPLATE` / `XCORE_LANDING_DIR` /
 `XCORE_WEBUI_PANEL` / `XCORE_UPDATE_SOURCE`。
 行为开关：`XCORE_JSON=1` / `XCORE_YES=1`（等价全局开关，Agent 仍应

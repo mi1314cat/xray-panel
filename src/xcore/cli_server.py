@@ -288,11 +288,15 @@ def share_cmd(argv, yes):
             raise UsageError(f"未知参数: {pos[0]}", code="UNKNOWN_OPTION")
         node_ids = ([s.strip() for s in opts["nodes"].split(",") if s.strip()]
                     if opts.get("nodes") else None)
+        try:
+            ttl_hours = float(opts["ttl_hours"]) if opts.get("ttl_hours") else None
+            max_uses = int(opts["max_uses"]) if opts.get("max_uses") else None
+        except ValueError:
+            raise UsageError("--ttl-hours/--max-uses 必须是数字",
+                             code="BAD_NUMBER")
         return server_share.create_share(
-            node_ids=node_ids,
-            ttl_hours=float(opts["ttl_hours"]) if opts.get("ttl_hours") else None,
-            max_uses=int(opts["max_uses"]) if opts.get("max_uses") else None,
-            name=opts.get("name"))
+            node_ids=node_ids, ttl_hours=ttl_hours, max_uses=max_uses,
+            name=opts.get("name"), fmt=opts.get("format") or "base64")
     if action == "list":
         return {"shares": server_share.list_shares()}
     if action == "revoke":
