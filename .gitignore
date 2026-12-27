@@ -1,0 +1,5 @@
+private/*
+!private/README.md
+__pycache__/
+*.pyc
+tests/results/

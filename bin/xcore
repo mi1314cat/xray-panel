@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# X Core 统一入口薄壳：定位安装根，exec Python 核心。无业务逻辑。
+set -euo pipefail
+SELF="$(readlink -f "$0")"
+ROOT="$(dirname "$(dirname "$SELF")")"
+if [[ -d "$ROOT/src/xcore" ]]; then
+  export PYTHONPATH="$ROOT/src${PYTHONPATH:+:$PYTHONPATH}"
+  export XCORE_HOME="${XCORE_HOME:-$ROOT}"
+elif [[ -d "/opt/x-core/src/xcore" ]]; then
+  export PYTHONPATH="/opt/x-core/src${PYTHONPATH:+:$PYTHONPATH}"
+  export XCORE_HOME="${XCORE_HOME:-/opt/x-core}"
+else
+  echo "找不到 X Core 程序文件（src/xcore）" >&2
+  exit 1
+fi
+exec python3 -m xcore.cli "$@"
