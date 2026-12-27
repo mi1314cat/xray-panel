@@ -2,8 +2,8 @@
 
 内核基线 v26.12.22。六列：内核 / 服务端 / 客户端产物 / 交互 / 非交互 / 实测。
 实测口径：真实内核 `xray run -test` 对服务端入站与客户端产物逐组合校验
-（`tests/unit/test_protocols.py::TestRealKernelMatrix`，32 预置 + 25 显式
-组合 = 57 组合 × 2 份配置）；客户端链接解析覆盖全部产物协议
+（`tests/unit/test_protocols.py::TestRealKernelMatrix`，33 预置 + 显式
+组合逐组合 × 2 份配置）；客户端链接解析覆盖全部产物协议
 （往返测试）。真连实测：客户端真连
 已验 Reality/SS/8443 回落/XHTTP·WS 经 Nginx/ML-DSA-65/ECH/hysteria
 （出口均为服务端 IP）；fallback 在 服务端上完成三重验证（未认证探针命中
@@ -43,9 +43,9 @@ landing / 错凭据回落 / 真凭据连通）。TUN 为客户端透明代理层
 | shadowsocks-tls（② SS2022+TLS，仅 TCP） | special | ✓ | ✓ network=tcp | △ 同上 | 菜单:服务端1/2/4 | ✓ | -test 双份 |
 | shadowsocks-2022（③ 无外层，TCP+UDP） | special | ✓ | ✓ | ✓ ss:// | 菜单:服务端1/2/4 | ✓ | -test 双份 + 服务端真连 |
 | hysteria2-tls（① hysteria v2 UDP+TLS alpn h3） | core | ✓ | ✓ version=2/clients[].auth+hysteriaSettings.auth | ✓ hysteria2:// | 菜单:服务端1/2/4 | ✓ | -test 双份 + 真连 |
-| socks-noauth（① 仅回环） | special | ✓ | ✓ auth=noauth | ✓ socks:// | 菜单:服务端1/2/4 | ✓ | -test 双份 |
+| socks-noauth（① 默认回环，--listen 可改公网须 --yes） | special | ✓ | ✓ auth=noauth | ✓ socks:// | 菜单:服务端1/2/4 | ✓ | -test 双份 |
 | socks-tls（② 默认回环+认证） | special | ✓ | ✓ accounts | ✓ | 菜单:服务端1/2/4 | ✓ | -test 双份 |
-| http-noauth（① 仅回环） | special | ✓ | ✓ | ✓ http:// | 菜单:服务端1/2/4 | ✓ | -test 双份 |
+| http-noauth（① 默认回环，--listen 可改公网须 --yes） | special | ✓ | ✓ | ✓ http:// | 菜单:服务端1/2/4 | ✓ | -test 双份 |
 | http-tls（② 默认回环+认证） | special | ✓ | ✓ accounts | ✓ https:// | 菜单:服务端1/2/4 | ✓ | -test 双份 |
 | vless-tls-fallback-8443（新增） | core | ✓ fallbacks | ✓ dest=127.0.0.1:18080 | ✓ | 菜单:服务端1/2/12-15 | ✓ preset/--fallbacks | -test 双份 + 本地与服务端三重（探针/错凭据/真连） |
 | trojan-tls-fallback-8443（新增） | core | ✓ fallbacks | ✓ dest 同上 | ✓ | 菜单:服务端1/2/12-15 | ✓ | -test 双份 |
@@ -86,3 +86,16 @@ PRESET_UNSUPPORTED），当前无此类档位。
 | TUIC/AnyTLS/Naive/ShadowTLS/WireGuard | sing-box 专有协议，Xray 内核不支持，不进模型 |
 | VMess + reality、SOCKS/HTTP + reality、SS 非 raw 传输、hysteria 非 tls | 协议×传输×安全层矩阵外 |
 | ECH 非 tls / ML-DSA-65 非 reality / Encryption 非 vless | 增强项适用范围 |
+
+## 暴露面标签与一键选择（0.6.2）
+
+每档带 `exposure`（public/cdn/tunnel/loopback/compat）、
+`default_listen`、`recommended`、`risk`，`preset list` 同源输出。
+公网推荐集（`batch add --all-public` / 菜单默认勾选）：
+vless-reality-vision-pq、vless-xhttp-tls-ech-pq、
+vless-xhttp-reality-stream-up、trojan-reality、vmess-xhttp-tls、
+shadowsocks-reality、hysteria2-tls。隧道/回环/兼容档默认不勾，
+勾选时显示风险；回落两档固定 8443 互斥。默认监听可 `--listen` 改，
+无认证公网须 `--yes`。高级参数（XHTTP extra/downloadSettings/xmux、
+fingerprint/spiderX、TLS 版本/ALPN/套件、gRPC/WS、Hysteria 拥塞）
+见 `docs/integration.md`。

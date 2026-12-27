@@ -9,6 +9,8 @@ import base64
 import json
 import urllib.parse
 
+from . import gen_advanced
+
 
 def _endpoint(node, public_host):
     """客户端实际连接的 (host, port, security)：nginx 档走域名+TLS 入口。"""
@@ -42,22 +44,65 @@ def outbound(node, public_host=None):
                               "security": security}}
     ss = out["streamSettings"]
     tp = node.get("transport_params", {})
+    adv_p = gen_advanced.params_of(node)
     transport = node["transport"]
     if transport == "xhttp":
-        ss["xhttpSettings"] = {"path": tp.get("path") or "/",
-                               "mode": tp.get("xhttp_mode") or "auto"}
+        xhttp = {"path": tp.get("path") or "/",
+                 "mode": tp.get("xhttp_mode") or "auto"}
         if tp.get("host"):
-            ss["xhttpSettings"]["host"] = tp["host"]
+            xhttp["host"] = tp["host"]
+        download = None
+        if adv_p.get("xhttp_download_address"):
+            # 上下行分离：下行是完整独立 streamSettings，path 必须与
+            # 上行一致，最终汇聚同一 XHTTP 入站（官方文档）。
+            download = {
+                "address": adv_p["xhttp_download_address"],
+                "port": int(adv_p.get("xhttp_download_port") or port),
+                "network": "xhttp",
+                "security": security,
+                "xhttpSettings": {"path": tp.get("path") or "/"},
+            }
+            if tp.get("host"):
+                download["xhttpSettings"]["host"] = tp["host"]
+            sp0 = node.get("security_params", {})
+            if security == "tls":
+                download["tlsSettings"] = {
+                    "serverName": adv_p.get("xhttp_download_sni")
+                    or sp0.get("sni")
+                    or node.get("meta", {}).get("domain") or host,
+                    "fingerprint": adv_p.get("fingerprint") or "chrome"}
+                if sp0.get("ech_config_list"):
+                    download["tlsSettings"]["echConfigList"] = \
+                        sp0["ech_config_list"]
+            elif security == "reality":
+                r0 = sp0["reality"]
+                download["realitySettings"] = {
+                    "serverName": adv_p.get("xhttp_download_sni")
+                    or r0["server_names"][0],
+                    "fingerprint": adv_p.get("fingerprint") or "chrome",
+                    "publicKey": r0["public_key"],
+                    "shortId": r0["short_ids"][0]}
+                if sp0.get("mldsa65_verify"):
+                    download["realitySettings"]["mldsa65Verify"] = \
+                        sp0["mldsa65_verify"]
+        extra = gen_advanced.xhttp_extra(adv_p, "client", download)
+        if extra:
+            xhttp["extra"] = extra
+        ss["xhttpSettings"] = xhttp
     elif transport == "websocket":
-        ws = {"path": tp.get("path") or "/"}
+        ws = {"path": gen_advanced.early_data_path(
+            adv_p, tp.get("path") or "/")}
         if tp.get("host"):
             ws["host"] = tp["host"]
+        if adv_p.get("ws_heartbeat_period"):
+            ws["heartbeatPeriod"] = int(adv_p["ws_heartbeat_period"])
         ss["wsSettings"] = ws
     elif transport == "grpc":
-        ss["grpcSettings"] = {"serviceName": tp.get("service_name")
-                              or "GunService"}
+        ss["grpcSettings"] = gen_advanced.grpc_settings(
+            adv_p, tp.get("service_name") or "GunService")
     elif transport == "httpupgrade":
-        hu = {"path": tp.get("path") or "/"}
+        hu = {"path": gen_advanced.early_data_path(
+            adv_p, tp.get("path") or "/")}
         if tp.get("host"):
             hu["host"] = tp["host"]
         ss["httpupgradeSettings"] = hu
@@ -65,8 +110,10 @@ def outbound(node, public_host=None):
     if security == "tls":
         tls = {"serverName": sp.get("sni")
                or node.get("meta", {}).get("domain") or host,
-               "fingerprint": "chrome"}
-        if transport == "grpc":
+               "fingerprint": adv_p.get("fingerprint") or "chrome"}
+        if adv_p.get("alpn"):
+            tls["alpn"] = adv_p["alpn"]
+        elif transport == "grpc":
             tls["alpn"] = ["h2"]
         elif transport == "hysteria":
             tls["alpn"] = ["h3"]
@@ -77,10 +124,12 @@ def outbound(node, public_host=None):
         r = sp["reality"]
         rs = {
             "serverName": r["server_names"][0],
-            "fingerprint": "chrome",
+            "fingerprint": adv_p.get("fingerprint") or "chrome",
             "publicKey": r["public_key"],
             "shortId": r["short_ids"][0],
         }
+        if adv_p.get("spider_x"):
+            rs["spiderX"] = adv_p["spider_x"]
         if sp.get("mldsa65_verify"):
             rs["mldsa65Verify"] = sp["mldsa65_verify"]
         ss["realitySettings"] = rs
@@ -105,7 +154,13 @@ def outbound(node, public_host=None):
         # auth 属传输层 hysteriaSettings，不在 outbound settings
         # （只写 settings.auth 真连 auth failed 404，实测）
         out["settings"] = {"address": host, "port": port, "version": 2}
-        ss["hysteriaSettings"] = {"version": 2, "auth": cred["password"]}
+        hy = {"version": 2, "auth": cred["password"]}
+        if adv_p.get("hy_udp_idle_timeout"):
+            hy["udpIdleTimeout"] = int(adv_p["hy_udp_idle_timeout"])
+        ss["hysteriaSettings"] = hy
+        fm = gen_advanced.hysteria_finalmask(adv_p, "client")
+        if fm:
+            ss["finalmask"] = fm
     elif protocol in ("socks", "http"):
         settings = {"address": host, "port": port}
         if cred.get("username"):
@@ -138,15 +193,21 @@ def _query(node, host, security):
          "security": security}
     sp = node.get("security_params", {})
     tp = node.get("transport_params", {})
+    adv_p = gen_advanced.params_of(node)
     if security == "tls":
         q["sni"] = sp.get("sni") or node.get("meta", {}).get("domain") or host
-        q["fp"] = "chrome"
+        q["fp"] = adv_p.get("fingerprint") or "chrome"
+        if adv_p.get("alpn"):
+            q["alpn"] = ",".join(adv_p["alpn"])
         if sp.get("ech_config_list"):
             q["ech"] = sp["ech_config_list"]
     elif security == "reality":
         r = sp["reality"]
-        q.update({"sni": r["server_names"][0], "fp": "chrome",
+        q.update({"sni": r["server_names"][0],
+                  "fp": adv_p.get("fingerprint") or "chrome",
                   "pbk": r["public_key"], "sid": r["short_ids"][0]})
+        if adv_p.get("spider_x"):
+            q["spx"] = adv_p["spider_x"]
         if sp.get("mldsa65_verify"):
             q["pqv"] = sp["mldsa65_verify"]
     transport = node["transport"]

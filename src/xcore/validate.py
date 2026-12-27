@@ -6,6 +6,7 @@ UsageError(2)。组合合法性以真实内核 v26.12.22 `xray run -test` 实测
 但 -test 放行而真连失败的组合（Vision 非裸 TCP、REALITY+WS 等）在此拦截。
 """
 import base64
+import ipaddress
 import os
 import re
 import subprocess
@@ -197,26 +198,31 @@ def validate_combo(p):
                 "（或 RAW + VLESS Encryption）",
                 code="VISION_TRANSPORT")
 
-    # ---- 监听与 auth 默认（§4.2：SOCKS/HTTP 默认回环；nginx 档回环）----
+    # ---- 监听与 auth 默认（回环只是默认值，用户可 --listen 改）----
+    # entry=nginx 是拓扑约束（Nginx 前置转发到回环入站），非默认值问题，
+    # 仍强制回环；其余档位 listen 可为任意本机 IP（0.0.0.0/::/指定地址）。
     listen = p.get("listen")
     if not listen:
         listen = "127.0.0.1" if (entry == "nginx"
                                  or protocol in ("socks", "http")) \
             else "0.0.0.0"
-    if listen not in ("0.0.0.0", "127.0.0.1"):
-        raise ValidationError(f"listen 只支持 0.0.0.0 或 127.0.0.1: {listen}",
-                              code="BAD_LISTEN")
+    try:
+        listen_ip = ipaddress.ip_address(listen)
+    except ValueError:
+        raise ValidationError(
+            f"listen 必须是 IP 地址（0.0.0.0/::/127.0.0.1/指定本机地址）: "
+            f"{listen}", code="BAD_LISTEN")
     p["listen"] = listen
+    p["listen_public"] = not listen_ip.is_loopback
     if protocol in ("socks", "http"):
-        # 默认生成账号密码认证；auth=False 仅回环可用
         auth = _as_bool(p.get("auth"), default=True) \
             if p.get("auth") is not None else True
         p["auth"] = auth
-        if listen == "0.0.0.0" and not auth:
-            raise ValidationError(
-                f"{protocol} 无认证公网监听等于开放代理，拒绝生成；"
-                "请启用认证（默认）或改回环监听",
-                code="NO_AUTH_PUBLIC")
+        if p["listen_public"] and not auth and not _as_bool(p.get("yes")):
+            raise UsageError(
+                f"{protocol} 无认证公网监听等于开放代理；确认风险后加 "
+                "--yes 继续，或启用认证/改回环监听",
+                code="NEED_YES")
     else:
         p["auth"] = _as_bool(p.get("auth")) if p.get("auth") is not None \
             else None
@@ -263,7 +269,7 @@ def validate_combo(p):
 
     # ---- 明文公网（§4.3.4）----
     if protocol in ("vless", "trojan") and security == "none" \
-            and not encryption and listen == "0.0.0.0":
+            and not encryption and p["listen_public"]:
         raise ValidationError(
             f"{protocol} 在 security=none 且未开 VLESS Encryption 时"
             "只能连私网，公网直连档拒绝生成（回环/nginx 档或开 "
@@ -347,6 +353,7 @@ def validate_combo(p):
                 raise ValidationError(
                     "Shadowsocks 旧 AEAD 方法密码至少 8 字符",
                     code="SS_PASSWORD")
+    _validate_advanced(p, protocol, transport, security)
     if p.get("external_port") is not None:
         try:
             ep = int(p["external_port"])
@@ -358,6 +365,178 @@ def validate_combo(p):
                                   code="BAD_PORT")
         p["external_port"] = ep
     return p
+
+
+# 高级可选参数（官方复审补齐）：默认值取官方推荐/内核默认，用户可改；
+# 不适用的组合硬报错，不静默丢弃。参数名与 CLI --kebab-case 一一对应。
+FINGERPRINTS = {"chrome", "firefox", "safari", "ios", "android", "edge",
+                "360", "qq", "random", "randomized", "unsafe"}
+TLS_VERSIONS = {"1.0", "1.1", "1.2", "1.3"}
+_RANGE_RE = re.compile(r"^(\d+)(?:-(\d+))?$")
+
+
+def _range_value(p, key, lo=0, hi=10 ** 9):
+    v = p.get(key)
+    if v is None or v == "":
+        p.pop(key, None)
+        return
+    s = str(v).strip()
+    m = _RANGE_RE.match(s)
+    if not m or int(m.group(1)) < lo or int(m.group(2) or m.group(1)) > hi \
+            or (m.group(2) and int(m.group(2)) < int(m.group(1))):
+        raise ValidationError(
+            f"--{key.replace('_', '-')} 须为数字或范围 a-b（{lo}-{hi}）: {v}",
+            code="BAD_ADVANCED_PARAM")
+    p[key] = s
+
+
+def _int_value(p, key, lo, hi):
+    v = p.get(key)
+    if v is None or v == "":
+        p.pop(key, None)
+        return
+    try:
+        iv = int(v)
+    except (TypeError, ValueError):
+        raise ValidationError(f"--{key.replace('_', '-')} 须为整数: {v}",
+                              code="BAD_ADVANCED_PARAM")
+    if not lo <= iv <= hi:
+        raise ValidationError(
+            f"--{key.replace('_', '-')} 超出范围 {lo}-{hi}: {iv}",
+            code="BAD_ADVANCED_PARAM")
+    p[key] = iv
+
+
+def _validate_advanced(p, protocol, transport, security):
+    def need(cond, key, what):
+        if p.get(key) not in (None, "", False) and not cond:
+            raise ValidationError(
+                f"--{key.replace('_', '-')} 只适用于{what}",
+                code="ADVANCED_PARAM_COMBO")
+
+    # TLS/Reality 客户端指纹与 Reality spiderX
+    need(security in ("tls", "reality"), "fingerprint", "TLS/REALITY")
+    if p.get("fingerprint") and p["fingerprint"] not in FINGERPRINTS:
+        raise ValidationError(
+            f"未知 fingerprint: {p['fingerprint']}（支持 "
+            f"{'/'.join(sorted(FINGERPRINTS))}）", code="BAD_FINGERPRINT")
+    need(security == "reality", "spider_x", "REALITY")
+    if p.get("spider_x") and not str(p["spider_x"]).startswith("/"):
+        raise ValidationError("--spider-x 须以 / 开头", code="BAD_ADVANCED_PARAM")
+    need(security == "reality", "reality_min_client_ver", "REALITY")
+    need(security == "reality", "reality_max_time_diff", "REALITY")
+    _int_value(p, "reality_max_time_diff", 0, 86400000)
+    # TLS 版本/ALPN/套件（服务端 tlsSettings + 客户端产物同源）
+    for key in ("tls_min_version", "tls_max_version"):
+        need(security == "tls", key, "TLS")
+        if p.get(key) and str(p[key]) not in TLS_VERSIONS:
+            raise ValidationError(f"--{key.replace('_', '-')} 只支持 "
+                                  "1.0/1.1/1.2/1.3", code="BAD_TLS_VERSION")
+        if p.get(key):
+            p[key] = str(p[key])
+    if p.get("tls_min_version") and p.get("tls_max_version") and \
+            float(p["tls_min_version"]) > float(p["tls_max_version"]):
+        raise ValidationError("TLS minVersion 不能大于 maxVersion",
+                              code="BAD_TLS_VERSION")
+    need(security == "tls", "alpn", "TLS")
+    if p.get("alpn"):
+        alpn = p["alpn"]
+        if isinstance(alpn, str):
+            alpn = [s.strip() for s in alpn.split(",") if s.strip()]
+        if not alpn or any(not re.match(r"^[A-Za-z0-9._\-/]+$", a)
+                           for a in alpn):
+            raise ValidationError(f"alpn 不合法: {p['alpn']}",
+                                  code="BAD_ADVANCED_PARAM")
+        p["alpn"] = alpn
+    need(security == "tls", "cipher_suites", "TLS")
+    # XHTTP extra（官方：extra 存在时只有 host/path/mode/extra 生效）
+    xh_keys = ("xhttp_padding", "xhttp_no_grpc_header",
+               "xhttp_no_sse_header", "xhttp_sc_max_each_post_bytes",
+               "xhttp_sc_min_posts_interval_ms",
+               "xhttp_sc_max_buffered_posts",
+               "xhttp_sc_stream_up_server_secs",
+               "xhttp_session_placement", "xhttp_seq_placement",
+               "xhttp_uplink_http_method", "xhttp_xmux_max_concurrency",
+               "xhttp_xmux_max_connections", "xhttp_download_address",
+               "xhttp_download_port", "xhttp_download_sni")
+    for key in xh_keys:
+        need(transport == "xhttp", key, "XHTTP 传输")
+    _range_value(p, "xhttp_padding", 0, 100000)
+    _range_value(p, "xhttp_sc_max_each_post_bytes", 1024, 100 * 1024 * 1024)
+    _range_value(p, "xhttp_sc_min_posts_interval_ms", 0, 60000)
+    _int_value(p, "xhttp_sc_max_buffered_posts", 1, 10000)
+    if p.get("xhttp_sc_stream_up_server_secs") not in (None, "", "-1", -1):
+        _range_value(p, "xhttp_sc_stream_up_server_secs", 1, 3600)
+    elif p.get("xhttp_sc_stream_up_server_secs") not in (None, ""):
+        p["xhttp_sc_stream_up_server_secs"] = -1
+    for key in ("xhttp_session_placement", "xhttp_seq_placement"):
+        if p.get(key) and p[key] not in ("path", "query", "header", "cookie"):
+            raise ValidationError(
+                f"--{key.replace('_', '-')} 只支持 path/query/header/cookie",
+                code="BAD_ADVANCED_PARAM")
+    if p.get("xhttp_uplink_http_method"):
+        method = str(p["xhttp_uplink_http_method"]).upper()
+        if not re.match(r"^[A-Z]+$", method):
+            raise ValidationError("uplink HTTP 方法不合法",
+                                  code="BAD_ADVANCED_PARAM")
+        if method == "GET" and (p.get("xhttp_mode") or "auto") != "packet-up":
+            raise ValidationError(
+                "uplinkHTTPMethod=GET 仅可用于 packet-up 模式",
+                code="ADVANCED_PARAM_COMBO")
+        p["xhttp_uplink_http_method"] = method
+    _range_value(p, "xhttp_xmux_max_concurrency", 0, 10000)
+    _range_value(p, "xhttp_xmux_max_connections", 0, 10000)
+    if p.get("xhttp_xmux_max_concurrency") and \
+            p.get("xhttp_xmux_max_connections"):
+        raise ValidationError(
+            "xmux maxConcurrency 与 maxConnections 冲突，只能二选一",
+            code="ADVANCED_PARAM_COMBO")
+    _int_value(p, "xhttp_download_port", 1, 65535)
+    if p.get("xhttp_download_port") and not p.get("xhttp_download_address"):
+        raise UsageError(
+            "--xhttp-download-port 须与 --xhttp-download-address 同用"
+            "（上下行分离下行入口）", code="MISSING_PARAM")
+    if p.get("xhttp_download_sni") and \
+            not DOMAIN_RE.match(p["xhttp_download_sni"]):
+        raise ValidationError("xhttp download SNI 格式不正确",
+                              code="BAD_DOMAIN")
+    for key in ("xhttp_no_grpc_header", "xhttp_no_sse_header"):
+        if p.get(key) is not None:
+            p[key] = _as_bool(p[key])
+    # gRPC 高级参数（官方 GRPCObject）
+    for key in ("grpc_authority", "grpc_multi_mode", "grpc_idle_timeout",
+                "grpc_health_check_timeout", "grpc_permit_without_stream",
+                "grpc_initial_windows_size"):
+        need(transport == "grpc", key, "gRPC 传输")
+    _int_value(p, "grpc_idle_timeout", 0, 86400)
+    _int_value(p, "grpc_health_check_timeout", 0, 86400)
+    _int_value(p, "grpc_initial_windows_size", 0, 2 ** 31 - 1)
+    for key in ("grpc_multi_mode", "grpc_permit_without_stream"):
+        if p.get(key) is not None:
+            p[key] = _as_bool(p[key])
+    # WebSocket 心跳 / Early Data
+    need(transport == "websocket", "ws_heartbeat_period", "WebSocket 传输")
+    _int_value(p, "ws_heartbeat_period", 0, 86400)
+    need(transport in ("websocket", "httpupgrade"), "early_data",
+         "WebSocket/HTTPUpgrade 传输")
+    _int_value(p, "early_data", 0, 1024 * 1024)
+    # Hysteria 拥塞/带宽（字段以官方文档为准，见复审报告）
+    for key in ("hy_congestion", "hy_up_mbps", "hy_down_mbps",
+                "hy_udp_idle_timeout"):
+        need(protocol == "hysteria", key, "Hysteria 协议")
+    if p.get("hy_congestion") and p["hy_congestion"] not in (
+            "reno", "bbr", "brutal", "force-brutal"):
+        raise ValidationError(
+            "hy congestion 只支持 reno/bbr/brutal/force-brutal"
+            "（finalmask.quicParams）", code="BAD_ADVANCED_PARAM")
+    if p.get("hy_congestion") in ("brutal", "force-brutal") \
+            and not p.get("hy_up_mbps"):
+        raise UsageError(
+            "brutal/force-brutal 拥塞须同时给 --hy-up-mbps（客户端上行带宽）",
+            code="MISSING_PARAM")
+    _int_value(p, "hy_up_mbps", 0, 100000)
+    _int_value(p, "hy_down_mbps", 0, 100000)
+    _int_value(p, "hy_udp_idle_timeout", 0, 86400)
 
 
 def _udp_listening_ports():

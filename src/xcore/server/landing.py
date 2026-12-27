@@ -170,6 +170,7 @@ def unit_content():
     return f"""[Unit]
 Description=X Core landing (Xray fallbacks target)
 After=network-online.target
+StartLimitIntervalSec=0
 Wants=network-online.target
 
 [Service]

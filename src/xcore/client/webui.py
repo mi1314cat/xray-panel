@@ -135,6 +135,7 @@ def unit_content() -> str:
     return f"""[Unit]
 Description=X Core private client Web UI
 After=network-online.target xcore-client.service
+StartLimitIntervalSec=0
 Wants=network-online.target
 
 [Service]

@@ -92,7 +92,12 @@ def _preset_lines():
 
 def _print_presets():
     for i, p in enumerate(_preset_lines(), 1):
-        print(f"{i}) {p['name']}  {p['title']}  [{p['scene']}]")
+        mark = "推荐" if p.get("recommended") else p.get("tier", "")
+        print(f"{i}) {p['name']}  {p['title']}  "
+              f"[{mark}/{p.get('exposure', '')} 默认监听 "
+              f"{p.get('default_listen', '')}] {p['scene']}")
+        if p.get("risk"):
+            print(f"    风险: {p['risk']}")
 
 
 def _collect_requires(preset_list):
@@ -150,8 +155,17 @@ def _server_node_add():
     public_host = _ask("公网地址 --public-host（回车跳过）: ")
     if public_host:
         args["public_host"] = public_host
+    # 默认监听只是默认值，用户可改（含回环档改公网）
+    listen = _ask(f"监听地址 --listen（回车用默认 "
+                  f"{preset.get('default_listen', '0.0.0.0')}；"
+                  "0.0.0.0=公网 127.0.0.1=回环）: ")
+    if listen:
+        args["listen"] = listen
+    if preset.get("risk"):
+        print(f"风险提示: {preset['risk']}")
     if not _confirm(f"创建服务端节点（档位 {preset['name']}）"):
         return
+    args["yes"] = True
     _dump(server_nodes.add_node(args))
 
 
@@ -170,17 +184,55 @@ def _server_preset_list():
 
 
 def _server_batch_add():
-    _print_presets()
-    raw = _ask("批量档位名（逗号分隔）--presets（回车取消）: ")
-    if not raw:
+    """一键全协议勾选清单：默认勾公网推荐集，隧道/回环/兼容默认不勾。"""
+    plist = _preset_lines()
+    checked = {p["name"] for p in plist if p.get("recommended")}
+    fallback_names = {"vless-tls-fallback-8443",
+                      "trojan-tls-fallback-8443"}
+    while True:
+        for i, p in enumerate(plist, 1):
+            box = "[x]" if p["name"] in checked else "[ ]"
+            print(f"{box} {i}) {p['name']}  {p['title']}  "
+                  f"[{p.get('tier', '')}/{p.get('exposure', '')} "
+                  f"默认监听 {p.get('default_listen', '')}]")
+            if p["name"] in checked and p.get("risk"):
+                print(f"      风险: {p['risk']}")
+        print(f"已勾选 {len(checked)} 档。输入编号切换勾选（可逗号多选），"
+              "a=公网推荐集，n=清空，q=取消，回车确认选择")
+        raw = _ask("选择: ")
+        if raw == "q":
+            return
+        if raw == "":
+            break
+        if raw == "a":
+            checked = {p["name"] for p in plist if p.get("recommended")}
+            continue
+        if raw == "n":
+            checked = set()
+            continue
+        for tok in raw.replace(",", " ").split():
+            if not tok.isdigit() or not 1 <= int(tok) <= len(plist):
+                print(f"无效编号: {tok}", file=sys.stderr)
+                continue
+            name = plist[int(tok) - 1]["name"]
+            if name in checked:
+                checked.discard(name)
+            else:
+                if name in fallback_names:
+                    other = fallback_names - {name}
+                    if checked & other:
+                        print("回落两档固定 8443 端口互斥，只能二选一，"
+                              "已自动取消另一档", file=sys.stderr)
+                        checked -= other
+                checked.add(name)
+                risk = plist[int(tok) - 1].get("risk")
+                if risk:
+                    print(f"风险提示（{name}）: {risk}")
+    if not checked:
+        print("未勾选任何档位，已取消", file=sys.stderr)
         return
-    names = [s.strip() for s in raw.split(",") if s.strip()]
-    selected = [presets.get_preset(n) for n in names]
-    if any(p is None for p in selected):
-        bad = [n for n, p in zip(names, selected) if p is None]
-        print(f"未知档位: {', '.join(bad)}", file=sys.stderr)
-        return
-    args = {"presets": ",".join(names)}
+    selected = [p for p in plist if p["name"] in checked]
+    args = {"presets": ",".join(p["name"] for p in selected)}
     args.update(_collect_requires(selected))
     prefix = _ask("名称前缀 --name-prefix（回车跳过）: ")
     if prefix:
@@ -188,8 +240,17 @@ def _server_batch_add():
     public_host = _ask("公网地址 --public-host（回车跳过）: ")
     if public_host:
         args["public_host"] = public_host
-    if not _confirm(f"批量创建 {len(names)} 个节点"):
+    listen = _ask("全批监听覆盖 --listen（回车=各档默认监听；"
+                  "0.0.0.0=全公网 127.0.0.1=全回环）: ")
+    if listen:
+        args["listen"] = listen
+    # 先 dry-run 预览清单与端口，再确认
+    preview, _ = server_batch.batch_add({**args, "dry_run": True,
+                                         "yes": True})
+    _dump(preview)
+    if not _confirm(f"一键创建 {len(selected)} 个节点"):
         return
+    args["yes"] = True
     data, code = server_batch.batch_add(args)
     _dump(data)
     if code:
@@ -472,7 +533,7 @@ MENU = [
         ("新增节点（选预置档位）", "server node add", _server_node_add),
         ("删除节点", "server node del", _server_node_del),
         ("推荐预置列表", "server preset list", _server_preset_list),
-        ("批量创建节点", "server batch add", _server_batch_add),
+        ("一键全协议（勾选）", "server batch add", _server_batch_add),
         ("证书列表", "server cert list", _server_cert_list),
         ("证书检查", "server cert check", _server_cert_check),
         ("自签证书", "server cert self-signed", _server_cert_self_signed),

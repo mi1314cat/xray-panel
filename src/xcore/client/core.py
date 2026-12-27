@@ -339,6 +339,7 @@ def unit_content(tun_enabled=None):
     return f"""[Unit]
 Description=X Core Xray client
 After=network-online.target
+StartLimitIntervalSec=0
 Wants=network-online.target
 
 [Service]
@@ -390,6 +391,8 @@ def service_status():
 def service_action(action):
     if paths.service_mode() != "systemd":
         return {"mode": "none", "action": action, "skipped": True}
+    if action in ("start", "restart"):
+        _systemctl("reset-failed", UNIT, timeout=30)
     out = _systemctl(action, UNIT, timeout=60)
     if out.returncode != 0:
         raise RuntimeFailure(

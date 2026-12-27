@@ -21,6 +21,14 @@ NODE_ADD_USAGE = """用法: xcore server node add (--preset <档位> | --protoco
       --path --host --service-name --xhttp-mode --flow --method
       --entry direct|nginx|tls-fallback --external-port --cdn --ech
       --mldsa65 --vless-encryption --fallbacks --auth|--no-auth
+高级可选（默认官方推荐，可改）：--fingerprint --spider-x --alpn
+      --tls-min-version/--tls-max-version/--cipher-suites
+      --xhttp-padding/--xhttp-xmux-max-concurrency
+      --xhttp-download-address/--xhttp-download-port（上下行分离）
+      --grpc-authority --ws-heartbeat-period --early-data
+      --hy-congestion/--hy-up-mbps/--hy-down-mbps 等，全表见
+      docs/integration.md §14。
+默认监听只是默认值，--listen 可改；无认证 socks/http 改公网须全局 --yes。
 密钥由程序生成，不接受命令行传入。entry=nginx 只建回环节点，
 Nginx location 插入须另行显式执行 server nginx insert（可先 --dry-run 预览）。
 entry=tls-fallback/--fallbacks 为 8443 真回落（默认端口 8443，
@@ -70,16 +78,22 @@ def server_cmd(argv, yes, dry_run=False):
         return node_cmd(rest, yes)
     if domain == "batch":
         if not rest or rest[0] != "add":
-            raise UsageError("用法: xcore server batch add --presets a,b,c [公共参数]",
-                             code="MISSING_PARAM")
-        opts, pos = parse_opts(rest[1:], NODE_VALUE_OPTS | {"--presets",
-                                                            "--name-prefix"},
-                               NODE_FLAG_OPTS)
+            raise UsageError(
+                "用法: xcore server batch add --all-public | --presets a,b"
+                " | --tier core,cdn | --exposure public,cdn [公共参数]"
+                " [--dry-run 预览清单与端口]",
+                code="MISSING_PARAM")
+        opts, pos = parse_opts(
+            rest[1:],
+            NODE_VALUE_OPTS | {"--presets", "--name-prefix", "--tier",
+                               "--exposure"},
+            NODE_FLAG_OPTS | {"--all-public"})
         if pos:
             raise UsageError(f"未知参数: {pos[0]}", code="UNKNOWN_OPTION")
-        if not opts.get("presets"):
-            raise UsageError("缺少必填参数 --presets", code="MISSING_PARAM")
-        return server_batch.batch_add(_normalize_node_opts(opts))
+        opts = _normalize_node_opts(opts)
+        opts["yes"] = yes
+        opts["dry_run"] = dry_run
+        return server_batch.batch_add(opts)
     if domain == "cert":
         return cert_cmd(rest, yes)
     if domain == "nginx":
@@ -419,7 +433,9 @@ def node_cmd(argv, yes):
         opts, pos = parse_opts(rest, NODE_VALUE_OPTS, NODE_FLAG_OPTS)
         if pos:
             raise UsageError(f"未知参数: {pos[0]}", code="UNKNOWN_OPTION")
-        return server_nodes.add_node(_normalize_node_opts(opts))
+        opts = _normalize_node_opts(opts)
+        opts["yes"] = yes
+        return server_nodes.add_node(opts)
     if action == "list":
         return {"nodes": server_nodes.list_nodes()}
     if action in ("show", "del", "rename", "mod"):
@@ -437,5 +453,6 @@ def node_cmd(argv, yes):
             return server_nodes.delete_node(node_id)
         if action == "rename":
             return server_nodes.rename_node(node_id, opts.get("name"))
+        opts["yes"] = yes
         return server_nodes.modify_node(node_id, opts)
     raise UsageError(f"未知 node 子命令: {action}", code="UNKNOWN_COMMAND")

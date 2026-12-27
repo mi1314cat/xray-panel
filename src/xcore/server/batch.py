@@ -1,42 +1,57 @@
-"""批量创建节点（设计 §2.2 server batch add）。
+"""批量/一键全协议创建节点。
 
-语义：先对全部档位做预校验（resolve_params + validate_combo，不落盘、
-不生成密钥、不分配端口）；任一预校验失败 -> 整批不创建，抛第一个错误
-（detail.failures 列全部失败项，退出码随错误类型 2/3）。预校验全过后
-逐个复用 nodes.add_node（各自走管线事务、端口自动分配不冲突）；中途
-失败保留已成功节点并继续其余档位，最终返回 (data, 5) 部分成功。
-全部成功返回 (data, 0)。CLI 接线由协调者完成：data, code =
-batch_add(args) 后 return data, code。
+选择方式（可并集去重）：
+- --presets a,b,c          显式档位清单
+- --all-public             公网推荐集（默认勾选集，见 presets）
+- --tier core,cdn          按推荐等级
+- --exposure public,cdn    按暴露面标签
+语义：先对全部档位预校验（resolve_params + validate_combo，不落盘）；
+任一失败整批不创建。--dry-run 只预览将建清单与预测端口，不落盘。
+预校验全过后逐个 add_node（各自管线事务）；中途失败保留成功并继续，
+返回 (data, 5)；全部成功 (data, 0)。回落两档同选互斥（固定 8443）。
+默认监听只是默认值：--listen 可全批覆盖（无认证公网须 --yes）。
 """
-from .. import validate
+from .. import presets as presets_mod
+from .. import state, validate
 from ..errors import UsageError, XCoreError
 from . import nodes
 
-# 公共参数白名单：只给一次、全批共用。path/service_name/port 不在此列
-# （每节点自动分配，避免 location/端口冲突）；listen 也不共用
-# （socks/http/nginx 与直连档默认值不同）。
+# 公共参数：只给一次、全批共用。path/service_name/port 不共用
+# （每节点自动分配）；listen 共用时覆盖各档默认监听（显式选择）。
 COMMON_KEYS = ("domain", "cert_file", "key_file", "reality_target",
                "server_names", "public_host", "sni", "host", "cdn",
-               "entry", "external_port")
+               "entry", "external_port", "listen", "yes") \
+    + nodes.ADVANCED_KEYS
 
 
-def _preset_names(args):
-    raw = args.get("presets")
+def _split(raw):
     if isinstance(raw, str):
-        names = [s.strip() for s in raw.split(",") if s.strip()]
-    elif isinstance(raw, (list, tuple)):
-        names = [str(s).strip() for s in raw if str(s).strip()]
-    else:
-        names = []
-    if not names:
+        return [s.strip() for s in raw.split(",") if s.strip()]
+    if isinstance(raw, (list, tuple)):
+        return [str(s).strip() for s in raw if str(s).strip()]
+    return []
+
+
+def select(args):
+    """按选择参数返回 (selected preset dicts, warnings)。"""
+    names = _split(args.get("presets"))
+    tiers = _split(args.get("tier"))
+    exposures = _split(args.get("exposure"))
+    all_public = bool(args.get("all_public"))
+    if not (names or tiers or exposures or all_public):
         raise UsageError(
-            "缺少必填参数 --presets <档位1,档位2,...>（见 preset list）",
-            code="MISSING_PARAM")
-    return names
+            "缺少选择参数：--all-public（公网推荐集）/ --presets a,b / "
+            "--tier core,cdn / --exposure public,cdn 至少给一个"
+            "（见 preset list）", code="MISSING_PARAM")
+    try:
+        return presets_mod.select_presets(
+            names=names or None, all_public=all_public,
+            tiers=tiers or None, exposures=exposures or None)
+    except ValueError as e:
+        raise UsageError(str(e), code="BAD_SELECTION")
 
 
 def _node_args(args, preset_name, index, seen_names):
-    """单档 add 参数：公共参数 + 自动生成的 name（重名加序号后缀）。"""
     out = {k: args[k] for k in COMMON_KEYS if args.get(k) is not None}
     out["preset"] = preset_name
     prefix = (args.get("name_prefix") or "").strip()
@@ -49,17 +64,17 @@ def _node_args(args, preset_name, index, seen_names):
 
 
 def validate_batch(args):
-    """预校验全部档位，返回每档的 add 参数列表；失败抛错且不落盘。"""
-    names = _preset_names(args)
+    """预校验全部档位，返回 (batch_args, selected, warnings)。"""
+    selected, warnings = select(args)
     seen_names = set()
     batch_args, failures = [], []
-    for i, preset_name in enumerate(names):
-        node_args = _node_args(args, preset_name, i, seen_names)
+    for i, preset in enumerate(selected):
+        node_args = _node_args(args, preset["name"], i, seen_names)
         try:
             params = nodes.resolve_params(dict(node_args))
             validate.validate_combo(params)
         except XCoreError as e:
-            failures.append({"preset": preset_name, "code": e.code,
+            failures.append({"preset": preset["name"], "code": e.code,
                              "message": e.message,
                              "exit_code": e.exit_code})
         batch_args.append(node_args)
@@ -67,17 +82,51 @@ def validate_batch(args):
         first = failures[0]
         err_cls = UsageError if first["exit_code"] == 2 else XCoreError
         err = err_cls(
-            f"批量预校验失败（{len(failures)}/{len(names)} 档），"
+            f"批量预校验失败（{len(failures)}/{len(selected)} 档），"
             f"整批未创建。首个失败: {first['preset']}: {first['message']}",
-            code=first["code"], detail={"failures": failures})
+            code=first["code"], detail={"failures": failures,
+                                        "warnings": warnings})
         err.exit_code = first["exit_code"]
         raise err
-    return batch_args
+    return batch_args, selected, warnings
+
+
+def _preview(batch_args, selected, warnings):
+    """dry-run 预览：预测端口（避开已用+已计划），不落盘。"""
+    used = set(state.used_ports())
+    planned = []
+    for node_args, preset in zip(batch_args, selected):
+        if preset.get("port"):
+            port = preset["port"]
+        else:
+            port = next((p for p in range(*_range(node_args))
+                         if p not in used), None)
+        if port:
+            used.add(port)
+        planned.append({
+            "preset": preset["name"], "title": preset["title"],
+            "tier": preset["tier"], "exposure": preset["exposure"],
+            "recommended": preset["recommended"],
+            "name": node_args["name"],
+            "listen": node_args.get("listen")
+            or preset["default_listen"],
+            "port": port, "risk": preset["risk"]})
+    return {"dry_run": True, "total": len(planned), "planned": planned,
+            "warnings": warnings}
+
+
+def _range(node_args):
+    lo, hi = state.DIRECT_PORT_RANGE
+    if node_args.get("entry") == "nginx":
+        lo, hi = 19000, 19999
+    return lo, hi + 1
 
 
 def batch_add(args):
-    """批量创建。返回 (data, exit_code)：0 全成，5 部分成功/部分失败。"""
-    batch_args = validate_batch(args)
+    """批量创建。返回 (data, exit_code)：0 全成/dry-run，5 部分成功。"""
+    batch_args, selected, warnings = validate_batch(args)
+    if args.get("dry_run"):
+        return _preview(batch_args, selected, warnings), 0
     created, failed = [], []
     for node_args in batch_args:
         try:
@@ -90,8 +139,8 @@ def batch_add(args):
         node = result["node"]
         created.append({"preset": node_args["preset"],
                         "name": node["name"], "node_id": node["id"],
-                        "port": node["port"],
+                        "port": node["port"], "listen": node["listen"],
                         "backup_id": result["backup_id"]})
     data = {"total": len(batch_args), "succeeded": len(created),
-            "created": created, "failed": failed}
+            "created": created, "failed": failed, "warnings": warnings}
     return data, (5 if failed else 0)

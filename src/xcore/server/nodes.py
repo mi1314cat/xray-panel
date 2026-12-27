@@ -26,6 +26,25 @@ _PRESET_FIELDS = ("protocol", "transport", "security", "flow", "entry",
                   "method", "vless_encryption", "mldsa65", "ech",
                   "xhttp_mode", "auth", "fallbacks", "port")
 
+# 高级可选参数（官方复审补齐，默认值取官方推荐，用户可改）：
+# 存 advanced.params，服务端/客户端生成同源读取，modify 时保留。
+ADVANCED_KEYS = (
+    "fingerprint", "spider_x", "reality_min_client_ver",
+    "reality_max_time_diff", "tls_min_version", "tls_max_version",
+    "alpn", "cipher_suites",
+    "xhttp_padding", "xhttp_no_grpc_header", "xhttp_no_sse_header",
+    "xhttp_sc_max_each_post_bytes", "xhttp_sc_min_posts_interval_ms",
+    "xhttp_sc_max_buffered_posts", "xhttp_sc_stream_up_server_secs",
+    "xhttp_session_placement", "xhttp_seq_placement",
+    "xhttp_uplink_http_method", "xhttp_xmux_max_concurrency",
+    "xhttp_xmux_max_connections", "xhttp_download_address",
+    "xhttp_download_port", "xhttp_download_sni",
+    "grpc_authority", "grpc_multi_mode", "grpc_idle_timeout",
+    "grpc_health_check_timeout", "grpc_permit_without_stream",
+    "grpc_initial_windows_size", "ws_heartbeat_period", "early_data",
+    "hy_congestion", "hy_up_mbps", "hy_down_mbps", "hy_udp_idle_timeout",
+)
+
 
 def _credentials(params):
     protocol = params["protocol"]
@@ -161,7 +180,7 @@ def _build_node(params, existing=None):
     if params["transport"] in ("xhttp", "websocket", "httpupgrade"):
         transport_params = {
             "path": params.get("path") or ("/" + secrets.token_hex(6)),
-            "host": params.get("host") or params.get("domain") or "",
+            "host": params.get("host") or "",
         }
         if params["transport"] == "xhttp":
             transport_params["xhttp_mode"] = params.get("xhttp_mode") or "auto"
@@ -188,7 +207,9 @@ def _build_node(params, existing=None):
                      "encryption": public.get("encryption"),
                      "mldsa65": bool(params.get("mldsa65")),
                      "ech": bool(params.get("ech")),
-                     "fallbacks": _fallbacks_value(params, node)},
+                     "fallbacks": _fallbacks_value(params, node),
+                     "params": {k: params[k] for k in ADVANCED_KEYS
+                                if params.get(k) not in (None, "")}},
         "products": ["share", "xray-outbound", "xray-client"],
         "meta": {"domain": params.get("domain") or "",
                  "public_host": params.get("public_host") or "",
@@ -229,6 +250,9 @@ def resolve_params(args):
         for k in _PRESET_FIELDS:
             if preset.get(k) is not None and params.get(k) is None:
                 params[k] = preset[k]
+        # 默认监听只是默认值：用户显式 --listen 优先（不写死回环）
+        if not params.get("listen") and preset.get("default_listen"):
+            params["listen"] = preset["default_listen"]
         params["preset"] = preset_name
     else:
         missing = [f"--{k}" for k in ("protocol", "transport", "security")
@@ -283,7 +307,7 @@ def _resolved(params, node):
             "listen", "domain", "reality_target", "server_names", "path",
             "host", "service_name", "xhttp_mode", "method", "cdn",
             "vless_encryption", "mldsa65", "ech", "auth", "external_port",
-            "fallbacks")
+            "fallbacks") + ADVANCED_KEYS
     out = {k: params.get(k) for k in keys if params.get(k) not in (None, "")}
     out["port"] = node["port"]
     out["name"] = node["name"]
@@ -297,13 +321,21 @@ def _resolved(params, node):
 
 def _product_warnings(node):
     """产物地址不可远程使用时显式警告（实测）。"""
+    warnings = []
+    if node["protocol"] in ("socks", "http") \
+            and not node.get("credentials", {}).get("username") \
+            and node.get("listen") not in ("127.0.0.1", "::1"):
+        warnings.append(
+            f"{node['protocol']} 无认证公网监听（{node.get('listen')}）"
+            "等于开放代理，已按 --yes 确认创建，请自行评估暴露风险")
     meta = node.get("meta", {})
     if node.get("entry") == "nginx":
-        return []
+        return warnings
     if not meta.get("public_host") and not meta.get("domain"):
-        return ["产物链接地址为 127.0.0.1（未设 --public-host/--domain），"
-                "仅本机可用；远程客户端导入前请 node mod --public-host <公网地址>"]
-    return []
+        warnings.append(
+            "产物链接地址为 127.0.0.1（未设 --public-host/--domain），"
+            "仅本机可用；远程客户端导入前请 node mod --public-host <公网地址>")
+    return warnings
 
 
 def _product_paths(node):
@@ -407,6 +439,10 @@ def modify_node(node_id, args):
     if isinstance(sn, str):
         sn = [s.strip() for s in sn.split(",") if s.strip()]
     params["server_names"] = sn
+    for k in ADVANCED_KEYS:
+        params[k] = args.get(k) if args.get(k) is not None \
+            else adv.get("params", {}).get(k)
+    params["yes"] = args.get("yes")
     tp = existing.get("transport_params", {})
     params["path"] = args.get("path") or tp.get("path")
     params["host"] = args.get("host") or tp.get("host")

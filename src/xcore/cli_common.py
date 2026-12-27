@@ -43,9 +43,27 @@ NODE_VALUE_OPTS = {
     "--cert-file", "--key-file", "--reality-target", "--server-names",
     "--path", "--host", "--service-name", "--xhttp-mode", "--flow",
     "--method", "--entry", "--external-port",
+    # 高级可选参数（官方复审补齐，默认取官方推荐，用户可改）
+    "--fingerprint", "--spider-x", "--reality-min-client-ver",
+    "--reality-max-time-diff", "--tls-min-version", "--tls-max-version",
+    "--alpn", "--cipher-suites",
+    "--xhttp-padding", "--xhttp-sc-max-each-post-bytes",
+    "--xhttp-sc-min-posts-interval-ms", "--xhttp-sc-max-buffered-posts",
+    "--xhttp-sc-stream-up-server-secs", "--xhttp-session-placement",
+    "--xhttp-seq-placement", "--xhttp-uplink-http-method",
+    "--xhttp-xmux-max-concurrency", "--xhttp-xmux-max-connections",
+    "--xhttp-download-address", "--xhttp-download-port",
+    "--xhttp-download-sni",
+    "--grpc-authority", "--grpc-idle-timeout",
+    "--grpc-health-check-timeout", "--grpc-initial-windows-size",
+    "--ws-heartbeat-period", "--early-data",
+    "--hy-congestion", "--hy-up-mbps", "--hy-down-mbps",
+    "--hy-udp-idle-timeout",
 }
 NODE_FLAG_OPTS = {"--fallbacks", "--vless-encryption", "--cdn", "--ech",
-                  "--mldsa65", "--auth", "--no-auth"}
+                  "--mldsa65", "--auth", "--no-auth",
+                  "--xhttp-no-grpc-header", "--xhttp-no-sse-header",
+                  "--grpc-multi-mode", "--grpc-permit-without-stream"}
 
 
 def _normalize_node_opts(opts):

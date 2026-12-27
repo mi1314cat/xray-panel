@@ -373,3 +373,55 @@ xcore --json --yes server node del <id>  # 无 TTY 必须 --yes
 透明代理二选一：TUN（原生接口接管路由）与 TPROXY（nftables +
 策略路由，不建接口）功能等价、契约一致；同时只能开一个，
 开启一方时另一方开着硬报错退出 3，须先关再开。
+
+## 13. 一键全协议选择与暴露面（0.6.2）
+
+```bash
+# 公网推荐集（默认勾选集）先预览清单与预测端口，再真建
+xcore --json --dry-run server batch add --all-public \
+  --domain example.com --cert-file <证书> --key-file <私钥> \
+  --reality-target www.microsoft.com --server-names www.microsoft.com \
+  --public-host <公网地址>
+xcore --json server batch add --all-public <同上公共参数>
+# 其他选择方式（可并集去重；显式名单允许重复建同档多节点）
+xcore --json server batch add --presets a,b,c
+xcore --json server batch add --tier core,cdn
+xcore --json server batch add --exposure public,cdn
+```
+
+- 每档 `preset list` 输出 `exposure`（public/cdn/tunnel/loopback/
+  compat）、`default_listen`、`recommended`、`risk`。
+- 公网推荐集：vless-reality-vision-pq、vless-xhttp-tls-ech-pq、
+  vless-xhttp-reality-stream-up、trojan-reality、vmess-xhttp-tls、
+  shadowsocks-reality、hysteria2-tls。隧道/回环/兼容默认不勾；
+  菜单勾选清单同源，勾选显示风险，回落两档固定 8443 互斥。
+- 默认监听只是默认值：单节点 `--listen`、批量 `--listen` 全批覆盖、
+  菜单可选。无认证 socks/http 改公网 = 开放代理，须 `--yes`
+  确认（警告确认而非硬拒绝）；创建结果 `warnings` 明示。
+  例外（拓扑/内核约束）：`entry=nginx` 必须回环；明文
+  VLESS/Trojan 无 Encryption 公网拒绝（内核只连私网）。
+- 预校验整批：任一档参数缺失/组合非法整批不创建，`detail.failures`
+  逐项列明；中途失败保留成功退出 5。`--dry-run` 返回
+  `planned[]`（preset/tier/exposure/listen/预测 port/risk）不落盘。
+
+## 14. 高级可选参数（官方复审补齐）
+
+默认值取官方推荐/内核默认，未设置不写字段；用户可改，服务端入站与
+客户端产物（outbound JSON 为权威，分享链接只编码标准参数）同源。
+不适用组合硬报错，不静默丢弃。
+
+| 参数 | 适用 | 说明 |
+|---|---|---|
+| `--fingerprint` | TLS/REALITY | uTLS 指纹，默认 chrome |
+| `--spider-x` | REALITY | 客户端 spiderX |
+| `--reality-min-client-ver` / `--reality-max-time-diff` | REALITY | 服务端限制 |
+| `--tls-min-version` / `--tls-max-version` / `--cipher-suites` / `--alpn a,b` | TLS | 回落节点 ALPN 固定 http/1.1 优先 |
+| `--xhttp-padding` | XHTTP | extra.xPaddingBytes，官方默认 100-1000 |
+| `--xhttp-no-grpc-header` / `--xhttp-no-sse-header` | XHTTP | 客户端/服务端 extra |
+| `--xhttp-sc-max-each-post-bytes` / `--xhttp-sc-min-posts-interval-ms` / `--xhttp-sc-max-buffered-posts` / `--xhttp-sc-stream-up-server-secs` | XHTTP | packet-up/stream-up extra |
+| `--xhttp-session-placement` / `--xhttp-seq-placement` / `--xhttp-uplink-http-method` | XHTTP | 外观混淆 extra；GET 仅 packet-up |
+| `--xhttp-xmux-max-concurrency` / `--xhttp-xmux-max-connections` | XHTTP | 二选一；生成时补全 xmux 官方默认全集 |
+| `--xhttp-download-address` / `--xhttp-download-port` / `--xhttp-download-sni` | XHTTP | 上下行分离 downloadSettings；下行 path 与上行一致，须汇聚同一入站 |
+| `--grpc-authority` / `--grpc-multi-mode` / `--grpc-idle-timeout` / `--grpc-health-check-timeout` / `--grpc-permit-without-stream` / `--grpc-initial-windows-size` | gRPC | 官方 GRPCObject |
+| `--ws-heartbeat-period` / `--early-data` | WS / WS+HTTPUpgrade | heartbeatPeriod / ?ed= |
+| `--hy-congestion reno\|bbr\|brutal\|force-brutal` / `--hy-up-mbps` / `--hy-down-mbps` / `--hy-udp-idle-timeout` | Hysteria | finalmask.quicParams；up/down 以客户端视角，服务端生成交换；brutal 须带宽 |

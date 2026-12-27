@@ -6,6 +6,7 @@ clients[].auth + hysteriaSettings.auth、REALITY mldsa65Seed、TLS echServerKeys
 hysteria alpn h3。秘密材料（decryption/mldsa65Seed/echServerKeys）存
 credentials 以便 state.redact 脱敏。
 """
+from . import gen_advanced
 
 
 def base_config():
@@ -35,26 +36,44 @@ def _stream(node):
     security = node["security"]
     ss = {"method": transport, "security": security}
     tp = node.get("transport_params", {})
+    adv_p = gen_advanced.params_of(node)
     if transport == "xhttp":
         # 服务端不写 mode：默认同时接受 auto/stream-up/packet-up，
-        # mode 是客户端选择（历史版本 实测：服务端钉死会拒其他模式客户端）
+        # mode 是客户端选择（实测：服务端钉死会拒其他模式客户端）。
+        # host 默认不设（官方：服务端设 host 会校验一致，没事别设）。
         xh = {"path": tp.get("path") or "/"}
         if tp.get("host"):
             xh["host"] = tp["host"]
+        extra = gen_advanced.xhttp_extra(adv_p, "server")
+        if extra:
+            xh["extra"] = extra
         ss["xhttpSettings"] = xh
     elif transport == "websocket":
-        ws = {"path": tp.get("path") or "/"}
+        ws = {"path": gen_advanced.early_data_path(
+            adv_p, tp.get("path") or "/")}
         if tp.get("host"):
             ws["host"] = tp["host"]
+        if adv_p.get("ws_heartbeat_period"):
+            ws["heartbeatPeriod"] = int(adv_p["ws_heartbeat_period"])
         ss["wsSettings"] = ws
     elif transport == "grpc":
-        ss["grpcSettings"] = {"serviceName": tp.get("service_name")
-                              or "GunService"}
+        ss["grpcSettings"] = gen_advanced.grpc_settings(
+            adv_p, tp.get("service_name") or "GunService")
     elif transport == "httpupgrade":
-        hu = {"path": tp.get("path") or "/"}
+        hu = {"path": gen_advanced.early_data_path(
+            adv_p, tp.get("path") or "/")}
         if tp.get("host"):
             hu["host"] = tp["host"]
         ss["httpupgradeSettings"] = hu
+    elif transport == "hysteria":
+        hy = {"version": 2,
+              "auth": node.get("credentials", {}).get("password", "")}
+        if adv_p.get("hy_udp_idle_timeout"):
+            hy["udpIdleTimeout"] = int(adv_p["hy_udp_idle_timeout"])
+        ss["hysteriaSettings"] = hy
+        fm = gen_advanced.hysteria_finalmask(adv_p, "server")
+        if fm:
+            ss["finalmask"] = fm
     sp = node.get("security_params", {})
     cred = node.get("credentials", {})
     if security == "tls":
@@ -65,7 +84,12 @@ def _stream(node):
                 "keyFile": sp["key_file"],
             }],
         }
-        alpn = _alpn(node)
+        tls.update(gen_advanced.tls_server_extra(adv_p))
+        # 回落节点 ALPN 固定 http/1.1 优先于用户 alpn（landing 兼容）
+        if (node.get("advanced") or {}).get("fallbacks"):
+            alpn = ["http/1.1"]
+        else:
+            alpn = adv_p.get("alpn") or _alpn(node)
         if alpn:
             tls["alpn"] = alpn
         if cred.get("ech_server_keys"):
@@ -83,6 +107,7 @@ def _stream(node):
         }
         if cred.get("mldsa65_seed"):
             rs["mldsa65Seed"] = cred["mldsa65_seed"]
+        rs.update(gen_advanced.reality_server_extra(adv_p))
         ss["realitySettings"] = rs
     return ss
 
@@ -138,8 +163,11 @@ def inbound_fragment(node):
             "version": 2,
             "clients": [{"auth": cred["password"], "email": email}],
         }
-        inbound["streamSettings"]["hysteriaSettings"] = {
-            "version": 2, "auth": cred["password"]}
+        # _stream 已生成 hysteriaSettings（含 udpIdleTimeout/finalmask），
+        # 这里只确保 version/auth，不覆盖高级参数
+        inbound["streamSettings"].setdefault(
+            "hysteriaSettings",
+            {"version": 2, "auth": cred["password"]})
     elif protocol == "socks":
         if cred.get("username"):
             inbound["settings"] = {

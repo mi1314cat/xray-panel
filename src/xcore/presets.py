@@ -1,13 +1,15 @@
 """推荐预置档位：历史版本 conf/lib/preset.sh 全部 30 档迁移
 + 新增 2 档 8443 TLS 真回落 + 新增 1 档 WS+ECH 接入档。
 
-每档带 tier(core/cdn/compat/special，旧分档表原值)、title、scene、source。
+每档带 tier(core/cdn/compat/special)、exposure(public/cdn/tunnel/
+loopback/compat 暴露面标签)、default_listen（默认监听，只是默认值，
+用户可用 --listen 显式改）、recommended（公网推荐集，一键全协议
+默认勾选）、risk（非默认勾选档的风险提示）、title、scene、source。
 supported=False 的档位保留在列表中明示原因，node add 选用时硬报错
-（server/nodes.resolve_params），禁止假支持。已用真实内核
-v26.12.22 对全部 30 档做服务端入站 + 客户端产物 `xray run -test`，
-30 档均可生成合法配置，故当前无 supported=False 档位；语义与旧档名
-有出入处（Trojan 无 Vision、SS+TLS/Reality 仅 TCP 等）在 scene 中明示。
-sing-box 专有协议（TUIC/AnyTLS/Naive 等）不进预置、不进模型。
+（server/nodes.resolve_params），禁止假支持。参数取向经官方文档复审
+（见复审报告）：XHTTP 只填 path、host 默认不设、extra 高级参数可选；
+REALITY/Vision/ECH/Encryption 按官方字段。sing-box 专有协议
+（TUIC/AnyTLS/Naive 等）不进预置、不进模型。
 """
 
 # requires 取值与 node add 参数同名：domain/cert_file/key_file/
@@ -17,10 +19,52 @@ _TLS_REQ = ["domain", "cert_file", "key_file"]
 _REALITY_REQ = ["reality_target", "server_names"]
 
 
+# 暴露面与一键全协议默认勾选（复审结论，见复审报告）：
+# - public/cdn：可公网监听；cdn 档适合套 CDN，裸直连亦可
+# - tunnel：给隧道/反代后接入，默认回环，用户可改公网
+# - loopback：SOCKS/HTTP 本地入口，默认回环，用户可改公网（无认证须确认）
+# - compat：官方已弃用传输，默认不勾
+# recommended=公网推荐集（每协议取最佳一至两档），--all-public 与
+# 菜单默认勾选此集；其余 public 档可手动勾选。回落两档同占 8443，
+# 互斥二选一，均不在默认集（避免与已有回落节点撞端口整批失败）。
+_EXPOSURE = {
+    "vless-xhttp-tls": "cdn", "vless-xhttp-tls-ech-pq": "cdn",
+    "trojan-xhttp-tls": "cdn", "vmess-xhttp-tls": "cdn",
+    "vless-ws-tls-ech": "tunnel",
+    "socks-noauth": "loopback", "socks-tls": "loopback",
+    "http-noauth": "loopback", "http-tls": "loopback",
+}
+_RECOMMENDED = {
+    "vless-reality-vision-pq", "vless-xhttp-tls-ech-pq",
+    "vless-xhttp-reality-stream-up", "trojan-reality",
+    "vmess-xhttp-tls", "shadowsocks-reality", "hysteria2-tls",
+}
+_RISK = {
+    "vless-encryption-raw": "裸 TCP 无握手伪装，公网易被识别为非浏览器流量",
+    "shadowsocks-2022": "无外层伪装，公网裸奔易被识别/封锁",
+    "vless-ws-tls-ech": "隧道接入档，默认回环；改公网监听请确认隧道拓扑",
+    "socks-noauth": "无认证，公网监听等于开放代理（须 --yes 确认）",
+    "http-noauth": "无认证，公网监听等于开放代理（须 --yes 确认）",
+    "socks-tls": "默认回环；改公网监听将暴露带认证代理入口",
+    "http-tls": "默认回环；改公网监听将暴露带认证代理入口",
+    "vless-tls-fallback-8443": "固定占 8443，与 trojan 回落档互斥二选一",
+    "trojan-tls-fallback-8443": "固定占 8443，与 vless 回落档互斥二选一",
+}
+
+
 def _p(name, title, scene, tier, protocol, transport, security, source,
        flow="", entry="direct", requires=None, **extras):
+    exposure = extras.pop("exposure", None) or _EXPOSURE.get(name) or (
+        "compat" if tier == "compat" else "public")
+    default_listen = extras.pop("default_listen", None) or (
+        "127.0.0.1" if exposure in ("tunnel", "loopback") else "0.0.0.0")
     p = {
         "name": name, "title": title, "scene": scene, "tier": tier,
+        "exposure": exposure, "default_listen": default_listen,
+        "recommended": name in _RECOMMENDED,
+        "risk": _RISK.get(name) or (
+            "官方已弃用传输，仅兼容场景选用" if exposure == "compat"
+            else ""),
         "protocol": protocol, "transport": transport, "security": security,
         "flow": flow, "entry": entry,
         "requires": list(requires or []),
@@ -161,16 +205,15 @@ PRESETS = [
        requires=_TLS_REQ),
     # ---------------- SOCKS 2 / HTTP 2 ----------------
     _p("socks-noauth", "SOCKS5 · 无认证",
-       "仅回环监听（默认 127.0.0.1）；无认证公网监听校验层拒绝",
+       "默认回环监听 127.0.0.1，可用 --listen 改公网；无认证公网监听须 --yes 确认风险",
        "special", "socks", "raw", "none", "旧 preset.sh SOCKS ①",
        auth=False),
     _p("socks-tls", "SOCKS5 + TLS",
-       "默认回环 + 自动生成账号密码认证；公网监听需显式 --listen "
-       "0.0.0.0（CLI 层应加 --yes 警告），需域名证书",
+       "默认回环 + 自动生成账号密码认证；可用 --listen 0.0.0.0 改公网，需域名证书",
        "special", "socks", "raw", "tls", "旧 preset.sh SOCKS ②",
        requires=_TLS_REQ, auth=True),
     _p("http-noauth", "HTTP 代理 · 无认证",
-       "仅回环监听（默认 127.0.0.1）；无认证公网监听校验层拒绝",
+       "默认回环监听 127.0.0.1，可用 --listen 改公网；无认证公网监听须 --yes 确认风险",
        "special", "http", "raw", "none", "旧 preset.sh HTTP ①",
        auth=False),
     # ---------------- TLS 真回落 2（新增） ----------------
@@ -189,8 +232,7 @@ PRESETS = [
        entry="tls-fallback", port=8443,
        requires=_TLS_REQ, fallbacks=True),
     _p("http-tls", "HTTP 代理 + TLS",
-       "默认回环 + 自动生成账号密码认证；公网监听需显式 --listen "
-       "0.0.0.0（CLI 层应加 --yes 警告），需域名证书",
+       "默认回环 + 自动生成账号密码认证；可用 --listen 0.0.0.0 改公网，需域名证书",
        "special", "http", "raw", "tls", "旧 preset.sh HTTP ②",
        requires=_TLS_REQ, auth=True),
 ]
@@ -204,3 +246,55 @@ def list_presets():
 
 def get_preset(name):
     return _BY_NAME.get(name)
+
+
+EXPOSURES = ("public", "cdn", "tunnel", "loopback", "compat")
+TIERS = ("core", "cdn", "compat", "special")
+
+
+def select_presets(names=None, all_public=False, tiers=None,
+                   exposures=None):
+    """一键全协议选择：显式名单 / 公网推荐集 / tier / exposure 取并集去重。
+
+    返回 (selected_preset_dicts, warnings)。未知档位/tier/exposure 由
+    调用方转 UsageError（此处抛 ValueError 带说明）。回落两档同占
+    8443：同时选中抛 ValueError 提示二选一。
+    """
+    chosen, seen = [], set()
+
+    def take(p):
+        if p["name"] not in seen:
+            seen.add(p["name"])
+            chosen.append(p)
+
+    for name in names or []:
+        p = _BY_NAME.get(name)
+        if not p:
+            raise ValueError(f"未知预置档位: {name}（见 preset list）")
+        # 显式名单允许重复（建多个同档节点，名称自动加后缀）；
+        # 与 all_public/tier/exposure 并集时仍去重
+        chosen.append(p)
+        seen.add(p["name"])
+    if all_public:
+        for p in PRESETS:
+            if p["recommended"]:
+                take(p)
+    for tier in tiers or []:
+        if tier not in TIERS:
+            raise ValueError(f"未知 tier: {tier}（支持 {'/'.join(TIERS)}）")
+        for p in PRESETS:
+            if p["tier"] == tier:
+                take(p)
+    for exposure in exposures or []:
+        if exposure not in EXPOSURES:
+            raise ValueError(
+                f"未知 exposure: {exposure}（支持 {'/'.join(EXPOSURES)}）")
+        for p in PRESETS:
+            if p["exposure"] == exposure:
+                take(p)
+    fallback = [p["name"] for p in chosen if p.get("fallbacks")]
+    if len(fallback) > 1:
+        raise ValueError(
+            "回落档同占 8443 互斥，只能二选一: " + ", ".join(fallback))
+    warnings = [f"{p['name']}: {p['risk']}" for p in chosen if p.get("risk")]
+    return chosen, warnings

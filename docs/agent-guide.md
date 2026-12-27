@@ -41,11 +41,15 @@ Agent 应始终走 CLI，不要驱动菜单。
 
 ## 服务端节点与预置
 
-- `xcore --json server preset list`（30 档全量，带 tier/scene/supported）
+- `xcore --json server preset list`（33 档全量，带 tier/exposure/default_listen/recommended/risk/scene/supported）
 - `xcore --json server node add --preset vless-reality-vision-pq --reality-target www.microsoft.com --server-names www.microsoft.com`
 - `xcore --json server node add --protocol vmess --transport websocket --security tls --domain <域名> --cert-file <f> --key-file <f>`
 - `xcore --json server batch add --presets shadowsocks-2022,socks-noauth --name-prefix b`
   （预校验全过才创建；中途失败保留已成功并退出 5，结果逐项列明）
+- 一键全协议：`--all-public`（公网推荐集）/ `--tier core,cdn` /
+  `--exposure public,cdn` / `--presets a,b` 可并集；`--dry-run`
+  预览 `planned[]` 清单与预测端口。默认监听可 `--listen` 改，
+  无认证公网须 `--yes`。高级参数表见 `docs/integration.md` §14。
 - `xcore --json server node list|show <id>` / `--yes server node del <id>`
   （删 nginx 档节点自动摘标记段、清理分享引用）
 

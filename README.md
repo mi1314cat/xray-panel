@@ -1,6 +1,6 @@
 # X Core
 
-独立的 Xray Core 管理项目（当前版本 0.6.1，见 `VERSION`）：统一入口
+独立的 Xray Core 管理项目（当前版本 0.6.2，见 `VERSION`）：统一入口
 `xcore`，交互菜单与非交互 CLI 共用同一套 Python 核心函数，服务端与
 客户端同一程序、按子命令分角色。内核只用 XTLS 官方构建（基线
 v26.12.22，SHA256 校验 + 版本锁定）。
@@ -78,7 +78,12 @@ xcore --json status                     # 全局状态（JSON）
 xcore --json server preset list         # 33 档预置
 xcore --json server node add --preset vless-reality-vision \
     --reality-target www.microsoft.com --server-names www.microsoft.com
-xcore --json server batch add --presets shadowsocks-2022,socks-noauth
+xcore --json --dry-run server batch add --all-public \
+    --domain example.com --cert-file <证书> --key-file <私钥> \
+    --reality-target www.microsoft.com --server-names www.microsoft.com
+    # 一键全协议：先预览将建清单与端口；去掉 --dry-run 真建。
+    # 也可 --presets a,b / --tier core,cdn / --exposure public,cdn 选择。
+    # 菜单「服务端 → 一键全协议（勾选）」为勾选清单，默认勾公网推荐集。
 xcore --json --dry-run server nginx insert --node <id>   # 先预览 diff
 xcore --json --yes server nginx insert --node <id>       # 显式插入
 xcore --json server fallback status     # 回落健康三件套
@@ -161,3 +166,18 @@ socket 分流、Browser Dialer 默认启用、部分旧客户端独有功能
 
 许可证：本仓库未附开源许可证，保留全部权利（All rights
 reserved）。如需使用、修改或分发，请先取得作者许可。
+
+## 暴露面与默认监听
+
+每档预置带 `exposure` 标签（public/cdn/tunnel/loopback/compat）与
+`default_listen`，只是**默认值不是写死**：`--listen` 可显式改
+（菜单里也可改）。无认证 socks/http 默认回环，改公网等于开放代理，
+须 `--yes` 确认风险（不再硬拒绝）；隧道/回环档改公网同样先看风险
+提示。两个例外是拓扑/内核约束而非默认值：`entry=nginx` 入站必须
+回环（TLS 由 Nginx 终结）；明文 VLESS/Trojan 无 Encryption 时内核
+只允许连私网，公网档拒绝生成。
+
+高级可选参数（默认值取官方推荐，用户可改）见
+`docs/integration.md`：XHTTP extra/上下行分离 downloadSettings/xmux/
+padding、REALITY fingerprint/spiderX、TLS alpn/minVersion/cipherSuites、
+gRPC/WS 参数、Hysteria 拥塞（finalmask.quicParams）。

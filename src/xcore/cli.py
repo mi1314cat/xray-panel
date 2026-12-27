@@ -47,7 +47,7 @@ USAGE = """用法: xcore [--json] [--yes] [--dry-run] <命令> [参数]
   config backup|restore --role server|client [--from <备份id>]
   server node add|mod|del|list|show|rename
   server preset list|show <档位>
-  server batch add --presets a,b,c [公共参数]
+  server batch add --all-public|--presets a,b|--tier T|--exposure E [--dry-run] [公共参数]
   server cert list|check|self-signed  （查找已有证书/自签）
   server nginx insert|remove|list|check   （显式启用，--dry-run 预览 diff）
   server share create|list|revoke|export|service
@@ -576,11 +576,12 @@ def main(argv=None):
                   or argv[:3] in (["server", "nginx", "insert"],
                                   ["server", "nginx", "remove"],
                                   ["server", "nginx", "list"],
-                                  ["server", "nginx", "check"]))
+                                  ["server", "nginx", "check"],
+                                  ["server", "batch", "add"]))
         if dry_run and not dry_ok:
             raise UsageError(
                 "--dry-run 只支持 status/version/uninstall/update --check/"
-                "server nginx insert|remove 预览", code="DRY_RUN_UNSUPPORTED")
+                "server nginx insert|remove/server batch add 预览", code="DRY_RUN_UNSUPPORTED")
         data, code = dispatch(argv, yes, dry_run)
     except XCoreError as e:
         if json_mode:

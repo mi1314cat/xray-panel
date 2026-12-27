@@ -13,7 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from xcore import gen_client, gen_server, kernel, presets, validate  # noqa: E402
-from xcore.errors import RuntimeFailure, UsageError, ValidationError  # noqa: E402
+from xcore.errors import RuntimeFailure, UsageError, ValidationError, XCoreError  # noqa: E402
 from xcore.server import nodes  # noqa: E402
 
 REAL_KERNEL = os.environ.get("XCORE_TEST_KERNEL", "/tmp/xray-kernel/xray")
@@ -93,7 +93,7 @@ class TestValidateMatrix(unittest.TestCase):
         return p
 
     def bad(self, p, code=None):
-        with self.assertRaises(ValidationError) as cm:
+        with self.assertRaises(XCoreError) as cm:
             validate.validate_combo(p)
         if code:
             self.assertEqual(cm.exception.code, code)
@@ -197,10 +197,15 @@ class TestValidateMatrix(unittest.TestCase):
     def test_socks_http_auth(self):
         p = self.ok(combo("socks", "raw", "none", auth=False))
         self.assertEqual(p["listen"], "127.0.0.1")
+        # 无认证公网不再硬拒绝：无 --yes 要求确认，有 --yes 放行
         self.bad(combo("socks", "raw", "none", auth=False,
-                       listen="0.0.0.0"), "NO_AUTH_PUBLIC")
+                       listen="0.0.0.0"), "NEED_YES")
         self.bad(combo("http", "raw", "tls", auth=False, listen="0.0.0.0"),
-                 "NO_AUTH_PUBLIC")
+                 "NEED_YES")
+        p = self.ok(combo("socks", "raw", "none", auth=False,
+                          listen="0.0.0.0", yes=True))
+        self.assertEqual(p["listen"], "0.0.0.0")
+        self.assertTrue(p["listen_public"])
         p = self.ok(combo("socks", "raw", "tls", listen="0.0.0.0"))
         self.assertTrue(p["auth"])  # 默认生成认证
         self.bad(combo("socks", "raw", "reality"), "PROTOCOL_SECURITY")

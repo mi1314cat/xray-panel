@@ -24,7 +24,7 @@
 | 服务端 → 2) 新增节点（选预置档位） | `xcore server node add` | `server.nodes.add_node` |
 | 服务端 → 3) 删除节点 | `xcore server node del` | `server.nodes.delete_node` |
 | 服务端 → 4) 推荐预置列表 | `xcore server preset list` | `presets.list_presets` |
-| 服务端 → 5) 批量创建节点 | `xcore server batch add` | `server.batch.batch_add` |
+| 服务端 → 5) 一键全协议（勾选） | `xcore server batch add`（--all-public/--presets/--tier/--exposure，--dry-run 预览） | `server.batch.batch_add` |
 | 服务端 → 6) 证书列表 | `xcore server cert list` | `cert.list_certs` |
 | 服务端 → 7) 证书检查 | `xcore server cert check` | `cert.check_cert` |
 | 服务端 → 9) 自签证书 | `xcore server cert self-signed` | `cert.self_signed` |
