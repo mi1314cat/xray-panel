@@ -44,6 +44,7 @@ from .parse import (BAK_KEEP, BAK_SUFFIX, LEGACY_MARK, MARK, TRANSPORTS,
                     find_marked_spans, iter_server_blocks, location_paths,
                     norm_path, render_block, strip_comment, tag_for)
 from .store import (_Runner, _backup_site, _block_inventory, _commit,
+                    cleanup_backups,
                     _encode, _injected_cmd, _load_sites, _precheck,
                     _read_site, _result_base, _select_block, _write_site)
 from .target import (SiteFile, Target, _container_listening,
@@ -58,4 +59,4 @@ __all__ = ["MARK", "LEGACY_MARK", "BAK_SUFFIX", "BAK_KEEP", "TRANSPORTS",
            "find_marked_spans", "location_paths", "detect_indent",
            "render_block", "SiteFile", "Target", "parse_nginx_T",
            "select_container", "map_container_path", "resolve_target",
-           "insert", "remove", "list_inserts", "check"]
+           "insert", "remove", "list_inserts", "check", "cleanup_backups"]

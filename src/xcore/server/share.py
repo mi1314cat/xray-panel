@@ -212,7 +212,8 @@ def _public(rec):
         "status": rec.get("status") or (
             "active" if rec.get("enabled", True) else "disabled"),
         "url_path": rec.get("url_path"),
-        "url": rec.get("url") or None,
+        "url": rec.get("url") or (
+            service_base() + rec["url_path"] if rec.get("url_path") else None),
         "last_used_at": rec.get("last_used_at") or None,
     }
 
@@ -272,7 +273,11 @@ def create_share(node_ids=None, ttl_hours=None, max_uses=None, name=None,
         "service_base": service_base(),
         "subscription_path": rec.get("url_path"),
         "note": "内容为创建时快照，存于公共 Share-Service；"
-                "节点变更后需重新创建或更新分享",
+                "节点变更后需重新创建或更新分享" + (
+                    "；当前 url 为回环地址，公网访问需为公共 Share-Service "
+                    "配置公开反代/公开 base（XCORE_SHARE_SERVICE_URL）"
+                    if "127.0.0.1" in service_base() or
+                    "localhost" in service_base() else ""),
     })
     return result
 

@@ -10,6 +10,7 @@
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 from . import kernel, lifecycle, nginx_insert, paths, pipeline, service, state
@@ -30,6 +31,7 @@ from .client import tun as client_tun
 from .client import webui as client_webui
 from .errors import UsageError, XCoreError
 from .server import fallback as server_fallback
+from .server import landing as server_landing
 from .server import share as server_share
 
 USAGE = """用法: xcore [--json] [--yes] [--dry-run] <命令> [参数]
@@ -70,8 +72,11 @@ USAGE = """用法: xcore [--json] [--yes] [--dry-run] <命令> [参数]
 def xcore_version():
     for base in (paths.home(), Path(__file__).resolve().parents[2]):
         vf = base / "VERSION"
-        if vf.exists():
-            return vf.read_text(encoding="utf-8").strip()
+        try:
+            if vf.exists():
+                return vf.read_text(encoding="utf-8").strip() or "unknown"
+        except OSError:
+            continue
     return "unknown"
 
 
@@ -82,31 +87,45 @@ def _safe_exists(p):
         return False
 
 
+def _unit_installed(unit):
+    if paths.service_mode() != "systemd":
+        return None
+    return _safe_exists(Path("/etc/systemd/system") / unit)
+
+
 def status_data():
+    # installed 以服务单元登记为准；仅有残留/空数据目录不算已安装，
+    # 避免纯客户端机器误报 server、纯服务端误报 client。普通用户
+    # 读不到 0700 数据目录时降级为 unknown/0，不崩溃、不假装。
+    server_unit = _unit_installed(service.UNIT)
     try:
         server_nodes = len(state.list_nodes())
+        server_nodes_known = True
     except OSError:
-        server_nodes = 0
-    server = {"installed": _safe_exists(paths.server_root() / "conf.d"),
+        server_nodes, server_nodes_known = 0, False
+    server_installed = bool(server_unit) if server_unit is not None else _safe_exists(paths.server_root() / "conf.d")
+    server = {"installed": server_installed,
               "service": service.status(),
-              "nodes": server_nodes}
-    # 分享/Nginx 插入/证书为尽力汇总：查不到如实报 error，不假装正常
-    try:
-        server["shares"] = len(server_share.list_shares())
-        server["share_service"] = server_share.status()
-    except Exception as e:  # noqa: BLE001
-        server["shares_error"] = str(e)
-    try:
-        fb = server_fallback.health()
-        server["landing"] = fb["landing"]
-        server["fallback"] = {"enabled": fb["enabled"], "ok": fb["ok"],
-                              "trio": fb["trio"]}
-    except Exception as e:  # noqa: BLE001
-        server["landing_error"] = str(e)
-    try:
-        server["nginx_inserts"] = nginx_insert.list_inserts()["count"]
-    except Exception as e:  # noqa: BLE001
-        server["nginx_inserts_error"] = str(e)
+              "nodes": server_nodes,
+              "nodes_known": server_nodes_known}
+    if server_installed:
+        try:
+            server["shares"] = len(server_share.list_shares())
+            server["share_service"] = server_share.status()
+        except Exception as e:  # noqa: BLE001
+            server["shares_error"] = str(e)
+    if True:
+        try:
+            fb = server_fallback.health()
+            server["landing"] = fb["landing"]
+            server["fallback"] = {"enabled": fb["enabled"], "ok": fb["ok"],
+                                  "trio": fb["trio"]}
+        except Exception as e:  # noqa: BLE001
+            server["landing_error"] = str(e)
+        try:
+            server["nginx_inserts"] = nginx_insert.list_inserts()["count"]
+        except Exception as e:  # noqa: BLE001
+            server["nginx_inserts_error"] = str(e)
     return {
         "xcore_version": xcore_version(),
         "kernel": {"version": kernel.current_version(),
@@ -118,9 +137,11 @@ def status_data():
 
 
 def _client_status():
+    unit = _unit_installed(client_core.UNIT)
+    installed = bool(unit) if unit is not None else _safe_exists(client_core.config_path())
+    base = {"installed": installed, "service": client_core.service_status()}
     try:
-        return {"installed": client_core.config_path().exists(),
-                "service": client_core.service_status(),
+        return {**base,
                 "nodes": len(client_core.list_nodes()),
                 "current_node_id": client_core.current_node_id(),
                 "subscriptions": len(client_subs.list_subscriptions()),
@@ -128,7 +149,8 @@ def _client_status():
                 "tun": client_tun.status(),
                 "tproxy": client_tproxy.status()}
     except Exception as e:  # noqa: BLE001
-        return {"installed": False, "error": str(e)}
+        return {**base, "nodes": 0, "current_node_id": None,
+                "subscriptions": 0, "error": str(e)}
 
 
 def do_install(opts, yes):
@@ -151,13 +173,43 @@ def do_install(opts, yes):
     # 基础配置走管线（空节点集也校验+落盘）
     result = pipeline.apply_nodes(state.list_nodes(), label="install")
     unit = service.install_unit()
+    health = dict(result["health"])
     if paths.service_mode() == "systemd":
         service.restart()
-        if not service.is_active():
+        health["service_active"] = service.is_active()
+        if not health["service_active"]:
             raise XCoreError("安装后服务未处于 active 状态", code="HEALTH_FAILED")
+    reconcile = {}
+    # keep-data 重装协调：有回落引用节点则恢复 landing 单元/服务；
+    # entry=nginx 节点缺插入段只警告并给命令，绝不静默改 Nginx。
+    try:
+        refs = server_landing.referencing_nodes()
+        if refs:
+            reconcile["landing"] = server_landing.start()
+            reconcile["fallback"] = server_fallback.health()
+    except Exception as e:  # noqa: BLE001
+        reconcile["landing_error"] = str(e)
+    try:
+        inserts = nginx_insert.list_inserts().get("inserts", [])
+        inserted = {(i.get("domain"), i.get("path")) for i in inserts}
+        missing = []
+        for node in state.list_nodes():
+            if node.get("entry") == "nginx":
+                key = ((node.get("meta") or {}).get("domain"),
+                       (node.get("transport_params") or {}).get("path"))
+                if key not in inserted:
+                    missing.append({"id": node.get("id"),
+                                    "name": node.get("name"),
+                                    "domain": key[0], "path": key[1],
+                                    "command": f"xcore --yes server nginx insert --node {node.get('id')}"})
+        if missing:
+            reconcile["nginx_missing_inserts"] = missing
+            reconcile["warnings"] = ["存在 entry=nginx 节点但 Nginx 插入段缺失；请预览后显式 insert，未自动修改 Nginx"]
+    except Exception as e:  # noqa: BLE001
+        reconcile["nginx_check_error"] = str(e)
     return {"role": role, "kernel": lock, "kernel_action": kernel_action,
             "unit": unit, "backup_id": result["backup_id"],
-            "health": result["health"]}
+            "health": health, "reconcile": reconcile}
 
 
 def do_install_client(opts):
@@ -173,14 +225,29 @@ def do_install_client(opts):
     node = client_core.get_node(node_id) if node_id else None
     result = client_core.apply(node=node, label="install client")
     unit = client_core.install_unit()
+    health = dict(result["health"])
     if paths.service_mode() == "systemd":
         client_core.service_action("restart")
-        if not client_core.is_active():
+        health["service_active"] = client_core.is_active()
+        if not health["service_active"]:
             raise XCoreError("安装后客户端服务未处于 active 状态",
                              code="HEALTH_FAILED")
+    reconcile = {}
+    try:
+        ws = client_webui.status()
+        if ws.get("deployed") and ws.get("panel_env_exists"):
+            reconcile["webui"] = client_webui.start()
+        elif ws.get("deployed"):
+            reconcile["webui"] = {"deployed": True, "active": False,
+                                  "note": "私有 Web UI 资产存在但未初始化；运行 xcore client webui start 初始化并启动"}
+        else:
+            reconcile["webui"] = {"deployed": False,
+                                  "note": "私有 Web UI 资产未部署（公开仓库不含私有资产）"}
+    except Exception as e:  # noqa: BLE001
+        reconcile["webui_error"] = str(e)
     return {"role": "client", "kernel": lock,
             "kernel_action": kernel_action, "unit": unit,
-            "health": result["health"],
+            "health": health, "reconcile": reconcile,
             "inbound": client_core.get_settings()["inbound"],
             "current_node_id": node_id}
 
@@ -266,6 +333,9 @@ def uninstall_cmd(argv, yes, dry_run):
                     removed.append(nginx_insert.remove(
                         ins["domain"], ins["path"]))
                 nginx_result = {"removed": removed}
+            if mode == "purge":
+                bak = nginx_insert.cleanup_backups()
+                nginx_result = {**(nginx_result or {}), **bak}
         except XCoreError:
             raise
         except Exception as e:  # noqa: BLE001 - 巡检不可用不阻断卸载，但如实报告
@@ -306,19 +376,121 @@ def kernel_cmd(argv, yes=False, dry_run=False):
     if action in ("install", "update"):
         opts, _ = parse_opts(rest, {"--version"})
         version = opts.get("version") or kernel.BASELINE_VERSION
-        lock = kernel.install(version)
-        # 更新后对现有配置做内核校验，失败回退
+        previous_version = kernel.current_version()
+        had_previous = (paths.kernel_dir() / "xray").exists()
+        active_before = []
+        if paths.service_mode() == "systemd":
+            if service.is_active():
+                active_before.append(service.UNIT)
+            if client_core.is_active():
+                active_before.append(client_core.UNIT)
+        stage = "install"
         try:
-            pipeline.config_check()
-        except XCoreError:
-            kernel.rollback()
-            _restart_kernel_services()
-            raise
-        return {"kernel": lock,
-                "restarted_services": _restart_kernel_services()}
+            lock = kernel.install(version)
+            stage = "config-check"
+            checks = {}
+            if _unit_installed(service.UNIT) or state.list_nodes():
+                checks["server"] = pipeline.config_check()
+            if _unit_installed(client_core.UNIT) or _safe_exists(client_core.config_path()):
+                checks["client"] = client_core.config_check()
+            stage = "restart-health"
+            restarted = _restart_kernel_services()
+            health = {"active_before": active_before,
+                      "restarted_services": restarted}
+            if paths.service_mode() == "systemd":
+                # 重启后等待服务/端口就绪，避免启动竞态误判并误回退
+                inbound = client_core.get_settings()["inbound"]
+                ports = {}
+                for _ in range(20):
+                    server_ok = service.UNIT not in active_before or service.is_active()
+                    client_ok = client_core.UNIT not in active_before or client_core.is_active()
+                    ports = {k: service.port_listening(inbound[k])
+                             for k in ("socks_port", "http_port")
+                             if inbound.get(k)} if client_core.UNIT in active_before else {}
+                    if server_ok and client_ok and all(ports.values()):
+                        break
+                    time.sleep(0.5)
+                if service.UNIT in active_before and not service.is_active():
+                    raise XCoreError("内核更新后服务端未处于 active",
+                                     code="HEALTH_FAILED")
+                if client_core.UNIT in active_before:
+                    if not client_core.is_active():
+                        raise XCoreError("内核更新后客户端未处于 active",
+                                         code="HEALTH_FAILED")
+                    health["client_ports"] = ports
+                    if ports and not all(ports.values()):
+                        raise XCoreError(f"内核更新后客户端入口未监听: {ports}",
+                                         code="HEALTH_FAILED")
+                if service.UNIT in active_before:
+                    try:
+                        fb = server_fallback.health()
+                        health["fallback_ok"] = fb.get("ok")
+                        if fb.get("enabled") and not fb.get("ok"):
+                            raise XCoreError("内核更新后回落三件套不健康",
+                                             code="HEALTH_FAILED",
+                                             detail={"fallback": fb})
+                    except XCoreError:
+                        raise
+                    except Exception as e:  # noqa: BLE001
+                        health["fallback_check_error"] = str(e)
+            kernel.record_event({"result": "updated",
+                                 "from_version": previous_version,
+                                 "to_version": version,
+                                 "rolled_back": False})
+            return {"kernel": lock, "previous_version": previous_version,
+                    "checks": checks, "health": health,
+                    "restarted_services": restarted,
+                    "rolled_back": False}
+        except Exception as e:
+            detail = {"attempted_version": version,
+                      "previous_version": previous_version,
+                      "stage": stage,
+                      "error": getattr(e, "message", str(e)),
+                      "rolled_back": False}
+            if had_previous and (paths.kernel_dir() / "xray.prev").exists():
+                try:
+                    rb = kernel.rollback()
+                    restarted = _restart_kernel_services()
+                    recovery = {"version": rb.get("version"),
+                                "restarted_services": restarted,
+                                "server_active": service.is_active(),
+                                "client_active": client_core.is_active()}
+                    detail.update({"rolled_back": True,
+                                   "recovery": recovery})
+                    kernel.record_event({"result": "rolled_back",
+                                         "from_version": previous_version,
+                                         "attempted_version": version,
+                                         "stage": stage,
+                                         "error": detail["error"],
+                                         "rolled_back": True})
+                except Exception as rb_e:  # noqa: BLE001
+                    detail["rollback_error"] = getattr(rb_e, "message", str(rb_e))
+                    kernel.record_event({"result": "rollback_failed",
+                                         "attempted_version": version,
+                                         "stage": stage,
+                                         "error": detail["error"],
+                                         "rolled_back": False})
+            else:
+                detail["note"] = "无上一版内核可回退"
+                kernel.record_event({"result": "failed_no_previous",
+                                     "attempted_version": version,
+                                     "stage": stage,
+                                     "error": detail["error"],
+                                     "rolled_back": False})
+            raise XCoreError(
+                f"内核更新失败（阶段 {stage}）"
+                + ("，已自动回退上一版并重启原活跃服务"
+                   if detail["rolled_back"] else "，未能自动回退"),
+                code="KERNEL_UPDATE_ROLLED_BACK" if detail["rolled_back"]
+                else "KERNEL_UPDATE_FAILED", detail=detail)
     if action == "rollback":
         result = kernel.rollback()
         result["restarted_services"] = _restart_kernel_services()
+        result["health"] = {"server_active": service.is_active(),
+                            "client_active": client_core.is_active()}
+        kernel.record_event({"result": "manual_rollback",
+                             "to_version": result.get("version"),
+                             "rolled_back": True})
         return result
     if action == "uninstall":
         return uninstall_cmd(["--role", "server", "--kernel-only"],
@@ -342,8 +514,9 @@ def config_cmd(argv, yes):
         if action == "backup":
             with client_core.client_lock():
                 backup_id = client_core.make_backup("manual")
-            return {"backup_id": backup_id,
-                    "backups": client_core.list_backups()}
+            backups = client_core.list_backups()
+            return {"backup_id": backup_id, "backup_count": len(backups),
+                    "backups": backups[-5:]}
         if action == "restore":
             backup_id = opts.get("from")
             if not backup_id:
@@ -362,7 +535,9 @@ def config_cmd(argv, yes):
     if action == "backup":
         with pipeline.server_lock():
             backup_id = pipeline.make_snapshot("manual")
-        return {"backup_id": backup_id, "backups": pipeline.list_backups()}
+        backups = pipeline.list_backups()
+        return {"backup_id": backup_id, "backup_count": len(backups),
+                "backups": backups[-5:]}
     if action == "restore":
         backup_id = opts.get("from")
         if not backup_id:

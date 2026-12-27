@@ -81,30 +81,63 @@ def _fetch(sub):
 
 
 def _sync(sub):
-    """拉取并增量同步节点；返回统计。失败不改现有节点。"""
+    """拉取并增量同步节点。
+
+    安全语义：先解析并用内核预校验全部新出站，再落盘；坏条目跳过并
+    结构化报告（CLI 部分成功退出 5），全坏则整体失败且现有节点/当前
+    节点不变。重名新节点自动加序号消歧。存在坏条目时不做增量删除，
+    避免订阅源临时损坏误删旧节点。
+    """
     text = _fetch(sub)
     parsed, errors = links.parse_links_text(text)
-    if not parsed:
-        raise ValidationError(
-            f"订阅中没有可解析节点（{len(errors)} 条错误），现有节点未改动",
-            code="SUBSCRIPTION_EMPTY", detail={"errors": errors[:10]})
     existing = {n["id"]: n for n in core.list_nodes()}
     by_fp = {n.get("fingerprint"): n for n in existing.values()}
-    seen_ids, parsed_ids, added, kept = [], [], 0, 0
+    valid, config_errors, seen_fp = [], [], set()
     for outbound, name, _link in parsed:
         fp = client_nodes.outbound_fingerprint(outbound)
+        if fp in seen_fp:
+            continue
+        seen_fp.add(fp)
+        if fp not in by_fp:
+            try:
+                core.validate_outbound(outbound)
+            except Exception as e:  # noqa: BLE001
+                config_errors.append({
+                    "name": name,
+                    "error": getattr(e, "message", str(e)),
+                    "code": getattr(e, "code", "NODE_CONFIG_INVALID")})
+                continue
+        valid.append((outbound, name, fp))
+    if not valid:
+        raise ValidationError(
+            f"订阅中没有可用节点（{len(errors)} 条解析错误、"
+            f"{len(config_errors)} 条配置错误），现有节点未改动",
+            code="SUBSCRIPTION_EMPTY",
+            detail={"errors": errors[:10],
+                    "config_errors": config_errors[:10]})
+    used_names = {n.get("name") for n in existing.values()}
+    seen_ids, parsed_ids, added, kept = [], [], 0, 0
+    duplicate_names = []
+    for outbound, name, fp in valid:
         node = by_fp.get(fp)
         if node is None:
+            assigned = name
+            if assigned in used_names:
+                i = 2
+                while f"{name} ({i})" in used_names:
+                    i += 1
+                assigned = f"{name} ({i})"
+                duplicate_names.append({"original": name,
+                                        "assigned": assigned})
             node, created = client_nodes.add_outbound(
-                name, outbound,
-                {"type": "subscription", "subscription_id": sub["id"]})
+                assigned, outbound,
+                {"type": "subscription", "subscription_id": sub["id"]},
+                validate=False)
+            used_names.add(assigned)
             by_fp[fp] = node
             added += 1 if created else 0
         else:
             kept += 1
-            # 去重命中的既有节点不转移归属（阶段7实测：手动/他订阅节点
-            # 被改归属后，删本订阅会误删既有节点）。只有本订阅新建或
-            # 原本就归本订阅的节点才进 node_ids 参与增量删除。
             if node.get("source", {}).get("subscription_id") != sub["id"]:
                 if node["id"] not in parsed_ids:
                     parsed_ids.append(node["id"])
@@ -114,23 +147,35 @@ def _sync(sub):
         if node["id"] not in parsed_ids:
             parsed_ids.append(node["id"])
     removed, detached = [], []
-    for old_id in sub.get("node_ids", []):
-        if old_id in seen_ids or old_id not in existing:
-            continue
-        if old_id == core.current_node_id():
-            node = existing[old_id]
-            node["source"] = {"type": "detached",
-                              "note": "订阅更新后该节点消失，当前节点保留"}
-            core.save_node(node)
-            detached.append(old_id)
-        else:
-            core.node_path(old_id).unlink(missing_ok=True)
-            removed.append(old_id)
+    retained_due_errors = []
+    if errors or config_errors:
+        retained_due_errors = [old_id for old_id in sub.get("node_ids", [])
+                               if old_id not in seen_ids
+                               and old_id in existing]
+        # 保留旧归属，下一次完整订阅再做增量删除
+        seen_ids = list(dict.fromkeys(seen_ids + retained_due_errors))
+    else:
+        for old_id in sub.get("node_ids", []):
+            if old_id in seen_ids or old_id not in existing:
+                continue
+            if old_id == core.current_node_id():
+                node = existing[old_id]
+                node["source"] = {"type": "detached",
+                                  "note": "订阅更新后该节点消失，当前节点保留"}
+                core.save_node(node)
+                detached.append(old_id)
+            else:
+                core.node_path(old_id).unlink(missing_ok=True)
+                removed.append(old_id)
     sub["node_ids"] = seen_ids
     sub["updated_at"] = state.now_iso()
     sub["last_error"] = None
     return {"added": added, "kept": kept, "removed": removed,
             "detached_current": detached, "parse_errors": errors,
+            "config_errors": config_errors,
+            "duplicate_names": duplicate_names,
+            "retained_due_errors": retained_due_errors,
+            "partial": bool(errors or config_errors),
             "total": len(parsed_ids)}
 
 

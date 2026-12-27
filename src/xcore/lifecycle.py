@@ -41,7 +41,7 @@ ALL_UNITS = ("xcore-server.service", "xcore-client.service",
              "xcore-webui.service", "xcore-cert.timer",
              "xcore-health.timer")
 KERNEL_UNITS = ("xcore-server.service", "xcore-client.service")
-PROGRAM_ITEMS = ("bin", "src", "landing", "VERSION", "install.sh")
+PROGRAM_ITEMS = ("bin", "src", "landing", "VERSION", "install.sh", "README.md", "docs")
 UPDATE_ITEMS = ("bin", "src", "landing", "VERSION", "install.sh", "README.md", "docs")
 NEVER_TOUCH = ("SSH 配置与端口（22/2222）", "Nginx 既有站点与配置",
                "面板服务", "其他程序的文件与服务",
@@ -63,10 +63,13 @@ def _bin_link() -> Path:
 # ---------------------------------------------------------------- 版本
 
 def local_version():
-    for base in (paths.home(), Path(__file__).resolve().parents[1]):
+    for base in (paths.home(), Path(__file__).resolve().parents[2]):
         vf = base / "VERSION"
-        if vf.exists():
-            return vf.read_text(encoding="utf-8").strip() or None
+        try:
+            if vf.exists():
+                return vf.read_text(encoding="utf-8").strip() or None
+        except OSError:
+            continue
     return None
 
 
@@ -304,8 +307,12 @@ def _apply_from(src, source_version):
         entry = home / "bin" / "xcore"
         if entry.exists():
             os.chmod(entry, 0o755)
-        # 程序文件服务用户可读（share/webui 以 xcore 用户跑核心）
-        for item in ("bin", "src"):
+        # 程序文件普通/服务用户可读；数据与 private 不在此列
+        try:
+            os.chmod(home, 0o755)
+        except OSError:
+            pass
+        for item in UPDATE_ITEMS:
             base = home / item
             if base.exists():
                 for p in [base, *base.rglob("*")]:
@@ -442,6 +449,24 @@ def _collect_targets(role, mode):
     for item in PROGRAM_ITEMS:
         add(home / item, "program", [home])
 
+    # Web UI 窄 sudoers 属客户端程序登记：keep-data/purge 均删除，
+    # 重装后 webui start 会重建；kernel-only 保留。
+    if role == "client":
+        sudoers = Path(os.environ.get(
+            "XCORE_SUDOERS_FILE", "/etc/sudoers.d/xcore-webui"))
+        if sudoers.exists() or sudoers.is_symlink():
+            targets.append({"path": sudoers, "kind": "sudoers"})
+        private = home / "private"
+        if mode == "purge":
+            add(private, "private-webui", [home])
+        elif private.exists():
+            kept.append({"path": str(private), "kind": "private-webui",
+                         "note": "私有 Web UI 资产保留，重装后可恢复"})
+    elif (home / "private").exists():
+        kept.append({"path": str(home / "private"),
+                     "kind": "private-webui",
+                     "note": "客户端私有 Web UI 资产保留"})
+
     # 角色数据
     if mode == "purge":
         if role_root.exists():
@@ -470,6 +495,11 @@ def _collect_targets(role, mode):
         if mode != "kernel-only":
             warnings.append("程序文件为双角色共用，删除后另一角色服务"
                             "将无法运行（其数据已保留）")
+    kept.append({"path": str(home), "kind": "home",
+                 "note": "安装根目录保留（内含保留数据/私有资产时不删；"
+                         "为空时可人工删除）"})
+    warnings.append("系统用户 xcore 保留（避免误删其他角色/文件归属；"
+                    "确认无 X Core 文件后可人工 userdel xcore）")
     return targets, kept, warnings
 
 

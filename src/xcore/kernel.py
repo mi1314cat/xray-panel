@@ -48,6 +48,17 @@ def lock_info():
     return state.read_json(paths.kernel_dir() / "kernel.lock.json", None)
 
 
+def record_event(event):
+    lock = lock_info() or {}
+    lock["last_update_event"] = {"at": state.now_iso(), **event}
+    try:
+        state.atomic_write_json(paths.kernel_dir() / "kernel.lock.json",
+                                lock, mode=0o644)
+    except OSError:
+        pass
+    return lock
+
+
 def _download(url, dest: Path):
     req = urllib.request.Request(url, headers={"User-Agent": "x-core"})
     with urllib.request.urlopen(req, timeout=120) as r, open(dest, "wb") as f:
@@ -78,6 +89,13 @@ def install(version=BASELINE_VERSION):
         raise RuntimeFailure(
             f"内核 SHA256 校验失败: 期望 {expected} 实际 {actual}",
             code="KERNEL_HASH_MISMATCH")
+    # 保留上一版 geo 数据与 lock，自动回退时整套恢复
+    for dat in ("geoip.dat", "geosite.dat"):
+        if (kdir / dat).exists():
+            shutil.copy2(kdir / dat, kdir / (dat + ".prev"))
+    if (kdir / "kernel.lock.json").exists():
+        shutil.copy2(kdir / "kernel.lock.json",
+                     kdir / "kernel.lock.prev.json")
     with zipfile.ZipFile(zip_path) as z:
         names = [n for n in z.namelist() if Path(n).name == "xray"]
         if not names:
@@ -131,11 +149,16 @@ def rollback():
         staging.unlink(missing_ok=True)
         raise RuntimeFailure(f"内核回退失败: {e}",
                              code="KERNEL_ROLLBACK_FAILED")
+    for dat in ("geoip.dat", "geosite.dat"):
+        prev_dat = kdir / (dat + ".prev")
+        if prev_dat.exists():
+            shutil.copy2(prev_dat, kdir / dat)
     ver = current_version()
-    lock = lock_info() or {}
+    prev_lock = state.read_json(kdir / "kernel.lock.prev.json", None)
+    lock = prev_lock or lock_info() or {}
     lock.update({"version": ver, "rolled_back_at": state.now_iso()})
     state.atomic_write_json(kdir / "kernel.lock.json", lock, mode=0o644)
-    return {"version": ver}
+    return {"version": ver, "rolled_back_at": lock["rolled_back_at"]}
 
 
 def run_test(confdir: Path):

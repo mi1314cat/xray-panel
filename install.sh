@@ -95,8 +95,12 @@ if [[ "$SRC" != "$XCORE_HOME" ]]; then
     cp -a "$SRC/private/web-ui" "$XCORE_HOME/private/"
   fi
 fi
-chmod +x "$XCORE_HOME/bin/xcore"
-chmod -R a+rX "$XCORE_HOME/bin" "$XCORE_HOME/src" 2>/dev/null || true
+chmod +x "$XCORE_HOME/bin/xcore" "$XCORE_HOME/install.sh" 2>/dev/null || true
+chmod a+x "$XCORE_HOME" 2>/dev/null || true
+for item in bin src landing docs VERSION README.md install.sh; do
+  [[ -e "$XCORE_HOME/$item" ]] && chmod -R a+rX "$XCORE_HOME/$item" 2>/dev/null || true
+done
+[[ -d "$XCORE_HOME/private" ]] && chmod -R go-rwx "$XCORE_HOME/private" 2>/dev/null || true
 if [[ -w /usr/local/bin ]]; then
   ln -sf "$XCORE_HOME/bin/xcore" /usr/local/bin/xcore
 fi

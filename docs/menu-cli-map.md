@@ -6,7 +6,7 @@
 `tests/contract/test_phase7_menu.py` 校验每项标注的 CLI 路径真实存在于
 `cli.py` 的 USAGE 中，且每项都有独立处理函数（无死选项）。
 
-结构：顶层分类（1 服务端 / 2 客户端 / 3 系统 / 0 退出），子菜单内
+菜单共 48 项（服务端 21 / 客户端 23 / 系统 4）。结构：顶层分类（1 服务端 / 2 客户端 / 3 系统 / 0 退出），子菜单内
 0 返回上一级。旧版扁平 1-16 编号已重排为分类子菜单，全部旧功能仍可达
 （旧 1-3 → 服务端 1/4/16，旧 4-6 → 服务端 12/14/15，旧 7-9 → 客户端
 1/2/3，旧 10-12 → 客户端 13/14/15，旧 13-16 → 客户端 16/17/18/19）。
@@ -27,19 +27,20 @@
 | 服务端 → 5) 批量创建节点 | `xcore server batch add` | `server.batch.batch_add` |
 | 服务端 → 6) 证书列表 | `xcore server cert list` | `cert.list_certs` |
 | 服务端 → 7) 证书检查 | `xcore server cert check` | `cert.check_cert` |
-| 服务端 → 8) Nginx 插入列表 | `xcore server nginx list` | `nginx_insert.list_inserts` |
-| 服务端 → 9) Nginx 插入检查 | `xcore server nginx check` | `nginx_insert.check` |
-| 服务端 → 10) 分享列表 | `xcore server share list` | `server.share.list_shares` |
-| 服务端 → 11) 创建分享 | `xcore server share create` | `server.share.create_share` |
-| 服务端 → 12) 回落健康三件套 | `xcore server fallback status` | `server.fallback.status` |
-| 服务端 → 13) landing 状态 | `xcore server landing status` | `server.landing.status` |
-| 服务端 → 14) landing 启动 | `xcore server landing start` | `server.landing.start` |
-| 服务端 → 15) landing 停止 | `xcore server landing stop` | `server.landing.stop` |
-| 服务端 → 16) 服务状态 | `xcore server service status` | `service.status` |
-| 服务端 → 17) 服务重启 | `xcore server service restart` | `service.restart` |
-| 服务端 → 18) 出站列表 | `xcore server outbound list` | `server.settings.outbound_list` |
-| 服务端 → 19) 路由查看 | `xcore server routing show` | `server.settings.routing_show` |
-| 服务端 → 20) DNS 查看 | `xcore server dns show` | `server.settings.dns_show` |
+| 服务端 → 9) 自签证书 | `xcore server cert self-signed` | `cert.self_signed` |
+| 服务端 → 9) Nginx 插入列表 | `xcore server nginx list` | `nginx_insert.list_inserts` |
+| 服务端 → 10) Nginx 插入检查 | `xcore server nginx check` | `nginx_insert.check` |
+| 服务端 → 11) 分享列表 | `xcore server share list` | `server.share.list_shares` |
+| 服务端 → 12) 创建分享 | `xcore server share create` | `server.share.create_share` |
+| 服务端 → 13) 回落健康三件套 | `xcore server fallback status` | `server.fallback.status` |
+| 服务端 → 14) landing 状态 | `xcore server landing status` | `server.landing.status` |
+| 服务端 → 15) landing 启动 | `xcore server landing start` | `server.landing.start` |
+| 服务端 → 16) landing 停止 | `xcore server landing stop` | `server.landing.stop` |
+| 服务端 → 17) 服务状态 | `xcore server service status` | `service.status` |
+| 服务端 → 18) 服务重启 | `xcore server service restart` | `service.restart` |
+| 服务端 → 19) 出站列表 | `xcore server outbound list` | `server.settings.outbound_list` |
+| 服务端 → 20) 路由查看 | `xcore server routing show` | `server.settings.routing_show` |
+| 服务端 → 21) DNS 查看 | `xcore server dns show` | `server.settings.dns_show` |
 
 ## 客户端
 
@@ -82,7 +83,7 @@
 
 以下为参数密集或低频的写操作，菜单不收集，须用 CLI（见
 `docs/agent-guide.md`）：节点 mod/rename/show、显式协议组合 add、
-cert self-signed、nginx insert/remove（显式插入须预览 diff）、
+nginx insert/remove（显式插入须预览 diff）、
 share revoke/export/service、fallback enable/disable、
 landing restart/set-port、出站/路由/DNS 的 set 类写操作、订阅
 add/del、客户端 inbound/routing/dns set、webui restart/logs、

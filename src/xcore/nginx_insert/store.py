@@ -94,6 +94,30 @@ def _backup_site(target, site):
     return bak_display
 
 
+def cleanup_backups(target=None):
+    """删除 X Core 在 Nginx 站点目录留下的 .x-core-bak* 备份（purge 用）。"""
+    from .target import resolve_target
+    target = target or resolve_target()
+    removed = []
+    for site in target.files:
+        if site.write_path:
+            base = Path(site.write_path)
+            for cand in [Path(str(base) + BAK_SUFFIX),
+                         *base.parent.glob(base.name + BAK_SUFFIX + ".*")]:
+                try:
+                    if cand.exists():
+                        cand.unlink(); removed.append(str(cand))
+                except OSError:
+                    pass
+        else:
+            r = _dexec(target.container, ["sh", "-c",
+                       'rm -f "$1' + BAK_SUFFIX + '" "$1' + BAK_SUFFIX + '".*',
+                       "sh", site.logical_path])
+            if r.returncode == 0:
+                removed.append(site.logical_path + BAK_SUFFIX + "*")
+    return {"removed_backups": removed}
+
+
 # ------------------------------------------------------------------ 校验/reload
 def _injected_cmd(param, env_name):
     raw = param if param is not None else os.environ.get(env_name)

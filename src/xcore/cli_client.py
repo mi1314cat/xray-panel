@@ -3,6 +3,8 @@ webui/tun。自 cli.py 逐字拆出，语义不变；对外仍经 cli.py 汇出�
 """
 import sys
 
+from . import paths, service
+
 from .cli_common import _read_json_file, _require_yes, parse_opts
 from .client import core as client_core
 from .client import nodes as client_nodes
@@ -145,12 +147,12 @@ def client_subscription_cmd(argv, yes):
         result = client_subs.add_subscription(
             url_file=opts.get("url_file"), file=opts.get("file"),
             name=opts.get("name"))
-        return (result, 5) if result.get("parse_errors") else result
+        return (result, 5) if result.get("partial") or result.get("parse_errors") or result.get("config_errors") else result
     if action in ("update", "refresh"):
         if not pos:
             raise UsageError("缺少订阅 id", code="MISSING_PARAM")
         result = client_subs.update_subscription(pos[0])
-        return (result, 5) if result.get("parse_errors") else result
+        return (result, 5) if result.get("partial") or result.get("parse_errors") or result.get("config_errors") else result
     if action == "del":
         if not pos:
             raise UsageError("缺少订阅 id", code="MISSING_PARAM")
@@ -256,6 +258,19 @@ def client_settings_cmd(domain, argv, yes):
                     "query-strategy 只接受 UseIP|UseIPv4|UseIPv6",
                     code="BAD_DNS")
             settings["dns"]["query_strategy"] = opts["query_strategy"]
+    if domain == "inbound" and paths.service_mode() == "systemd":
+        # 端口占用预检：避免改配置后服务 crash-loop 才回滚。
+        # 当前自身入口端口不变时允许（监听者就是本客户端）。
+        old_inbound = client_core.get_settings()["inbound"]
+        own_ports = {old_inbound.get("socks_port"),
+                     old_inbound.get("http_port")}
+        for key in ("socks_port", "http_port"):
+            port = settings["inbound"].get(key)
+            if port and port not in own_ports and \
+                    service.port_listening(port):
+                raise ValidationError(
+                    f"本地入口端口已被占用: {port}（未修改配置）",
+                    code="PORT_IN_USE", detail={"port": port, "field": key})
     node_id = client_core.current_node_id()
     node = client_core.get_node(node_id) if node_id else None
     result = client_core.apply(node=node, settings=settings,
