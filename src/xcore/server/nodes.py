@@ -13,6 +13,7 @@
 """
 import base64
 import os
+import re
 import secrets
 import shutil
 import uuid
@@ -490,3 +491,58 @@ def modify_node(node_id, args):
     return {"node": state.redact(node), "backup_id": result["backup_id"],
             "health": result["health"],
             "warnings": _product_warnings(node)}
+
+
+_DOMAIN_RE = re.compile(
+    r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+_TUNNEL_PROTOCOLS = {"vless", "vmess", "trojan"}
+_TUNNEL_TRANSPORTS = {"websocket", "xhttp", "httpupgrade", "grpc"}
+
+
+def set_endpoint(node_id, server, sni=None, port=443):
+    """Argo attach 契约：把节点端点改到隧道域名。
+
+    复用既有等价能力 node mod（--public-host/--external-port/--sni/
+    --host/--cdn）走同一管线（校验→落盘→重启→健康检查→失败回滚），
+    服务端监听端口不变，客户端产物指向 server:port。
+    Reality/UDP/裸 TCP/nginx 入口明确 UNSUPPORTED，不假成功。
+    """
+    server = (server or "").strip().lower()
+    sni = (sni or server).strip().lower()
+    if not _DOMAIN_RE.match(server):
+        raise UsageError(f"--server 必须是域名形态（无 scheme/路径/端口，非 IP）: {server}",
+                         code="BAD_DOMAIN")
+    if not _DOMAIN_RE.match(sni):
+        raise UsageError(f"--sni 必须是域名形态: {sni}", code="BAD_DOMAIN")
+    try:
+        port = int(port or 443)
+    except (TypeError, ValueError):
+        raise UsageError(f"非法端口: {port}", code="BAD_PORT") from None
+    if not (1 <= port <= 65535):
+        raise UsageError(f"非法端口: {port}", code="BAD_PORT")
+    existing = state.get_node(node_id)  # 不存在 -> NotFound(4)
+    proto, transport = existing.get("protocol"), existing.get("transport")
+    security, entry = existing.get("security"), existing.get("entry") or "direct"
+    if (proto not in _TUNNEL_PROTOCOLS or transport not in _TUNNEL_TRANSPORTS
+            or security == "reality" or entry == "nginx"):
+        raise ValidationError(
+            f"节点 {node_id}（{proto}+{transport}+{security}, entry={entry}）"
+            "不能进 Argo 隧道：隧道只转发 vless/vmess/trojan 的 "
+            "websocket/xhttp/httpupgrade/grpc，Reality/UDP/裸 TCP 走直连，"
+            "nginx 入口请用 server nginx insert 管理域名",
+            code="UNSUPPORTED",
+            detail={"unsupported": True, "node": node_id, "protocol": proto,
+                    "transport": transport, "security": security,
+                    "entry": entry})
+    meta = existing.get("meta", {})
+    prev = {"server": meta.get("public_host") or meta.get("domain"),
+            "port": meta.get("external_port") or existing.get("port"),
+            "sni": (existing.get("security_params") or {}).get("sni")}
+    result = modify_node(node_id, {
+        "public_host": server, "external_port": port, "sni": sni,
+        "host": sni, "cdn": True, "yes": True})
+    result.update({"endpoint": {"server": server, "sni": sni, "port": port,
+                                "via": "argo"},
+                   "previous": prev,
+                   "share_refresh_required": True})
+    return result

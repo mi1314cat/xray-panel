@@ -46,7 +46,8 @@ USAGE = """用法: xcore [--json] [--yes] [--dry-run] <命令> [参数]
   kernel status|install|update|rollback|uninstall
   config check --role server|client  用实际内核校验配置
   config backup|restore --role server|client [--from <备份id>]
-  server node add|mod|del|list|show|rename
+  server node add|mod|del|list|show|rename|set-endpoint
+  capabilities                    机器接口能力表（含 server.node.set-endpoint）
   server preset list|show <档位>
   server batch add --all-public|--presets a,b|--tier T|--exposure E [--dry-run] [公共参数]
   server cert list|check|self-signed  （查找已有证书/自签）
@@ -264,6 +265,21 @@ def dispatch(argv, yes, dry_run):
     if cmd == "version":
         return {"xcore_version": xcore_version(),
                 "kernel_version": kernel.current_version()}, 0
+    if cmd == "capabilities":
+        if rest:
+            raise UsageError(f"未知参数: {rest[0]}", code="UNKNOWN_OPTION")
+        return {"project": "xray", "commands": {
+            "status": {"supported": True},
+            "server.node.add": {"supported": True},
+            "server.node.mod": {"supported": True},
+            "server.node.set-endpoint": {
+                "supported": True,
+                "note": "包 node mod 的 public-host/external-port/sni/host/cdn；"
+                        "仅 vless/vmess/trojan + websocket/xhttp/httpupgrade/grpc，"
+                        "Reality/UDP/裸 TCP/nginx 入口明确 UNSUPPORTED"},
+            "server.share.create": {"supported": True},
+            "server.share.list": {"supported": True},
+        }}, 0
     if cmd == "status":
         opts, pos = parse_opts(rest, {"--role"})
         if pos:

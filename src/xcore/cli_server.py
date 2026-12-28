@@ -428,9 +428,23 @@ def settings_cmd(domain, argv, yes):
 
 def node_cmd(argv, yes):
     if not argv:
-        raise UsageError("用法: xcore server node add|mod|del|list|show|rename",
-                         code="MISSING_PARAM")
+        raise UsageError(
+            "用法: xcore server node add|mod|del|list|show|rename|set-endpoint",
+            code="MISSING_PARAM")
     action, rest = argv[0], argv[1:]
+    if action == "set-endpoint":
+        # Argo attach 契约: --name <id> --server <域名> [--sni D] [--port 443]
+        opts, pos = parse_opts(rest, {"--name", "--server", "--sni", "--port"})
+        node_id = opts.get("name") or (pos[0] if pos else None)
+        if not node_id:
+            raise UsageError("缺少必填参数 --name <节点id>",
+                             code="MISSING_PARAM")
+        if not opts.get("server"):
+            raise UsageError("缺少必填参数 --server <隧道域名>",
+                             code="MISSING_PARAM")
+        return server_nodes.set_endpoint(
+            node_id, opts["server"], sni=opts.get("sni"),
+            port=opts.get("port") or 443)
     if action == "add":
         if rest and rest[0] in ("--help", "-h"):
             print(NODE_ADD_USAGE)
