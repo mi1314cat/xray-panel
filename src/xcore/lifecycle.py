@@ -463,15 +463,39 @@ def _collect_targets(role, mode):
                 code="UNSAFE_PATH")
         targets.append({"path": path, "kind": kind})
 
-    # systemd 单元（归属登记的固定文件名，位于 systemd 目录）
+    # systemd 单元（归属登记的固定文件名，位于 systemd 目录）。
+    # 归属校验：单元内容须引用本 home/角色根才删——隔离安装
+    # （XCORE_HOME=/tmp/...）卸载时同名单元属于现网安装，
+    # 无条件删会把现网服务单元删掉。显式 XCORE_SYSTEMD_DIR
+    # 指向隔离目录时视为本安装所有。
+    def _owned(path, env_name):
+        if os.environ.get(env_name):
+            return True
+        try:
+            text = path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            return False
+        return str(home) in text or str(role_root) in text
+
     units = KERNEL_UNITS if mode == "kernel-only" else ALL_UNITS
     for unit in units:
         unit_path = _systemd_dir() / unit
         if unit_path.exists() or unit_path.is_symlink():
-            targets.append({"path": unit_path, "kind": "systemd-unit"})
-        wants = _systemd_dir() / "multi-user.target.wants" / unit
-        if wants.is_symlink() and Path(os.readlink(wants)).name == unit:
-            targets.append({"path": wants, "kind": "systemd-wants-link"})
+            if _owned(unit_path, "XCORE_SYSTEMD_DIR"):
+                targets.append({"path": unit_path,
+                                "kind": "systemd-unit"})
+                wants = (_systemd_dir() / "multi-user.target.wants"
+                         / unit)
+                if wants.is_symlink() and \
+                        Path(os.readlink(wants)).name == unit:
+                    targets.append({"path": wants,
+                                    "kind": "systemd-wants-link"})
+            else:
+                warnings.append(
+                    f"{unit_path} 未引用本安装 {home}，"
+                    "疑属其他安装，未删除")
+                kept.append({"path": str(unit_path),
+                             "kind": "systemd-unit"})
 
     # 内核目录：home 内直接删；home 外须有 kernel.lock.json 证明归属
     kernel_dir = paths.kernel_dir()
@@ -517,7 +541,13 @@ def _collect_targets(role, mode):
         sudoers = Path(os.environ.get(
             "XCORE_SUDOERS_FILE", "/etc/sudoers.d/xcore-webui"))
         if sudoers.exists() or sudoers.is_symlink():
-            targets.append({"path": sudoers, "kind": "sudoers"})
+            if _owned(sudoers, "XCORE_SUDOERS_FILE"):
+                targets.append({"path": sudoers, "kind": "sudoers"})
+            else:
+                warnings.append(
+                    f"{sudoers} 未引用本安装 {home}，"
+                    "疑属其他安装，未删除")
+                kept.append({"path": str(sudoers), "kind": "sudoers"})
         private = home / "private"
         if mode == "purge":
             add(private, "private-webui", [home])

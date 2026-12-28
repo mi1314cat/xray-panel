@@ -566,6 +566,27 @@ class TestUninstall(LifecycleBase):
         self.assertTrue(any("不属于本安装" in w
                             for w in result["warnings"]))
 
+    def test_foreign_unit_not_deleted(self):
+        # 隔离安装卸载：同名单元引用的是现网 home，不是本 home，
+        # 绝不能删（无 XCORE_SYSTEMD_DIR 显式隔离时按内容归属判定）
+        (self.systemd_dir / "xcore-server.service").write_text(
+            "[Service]\nExecStart=/opt/x-core/kernel/xray run\n",
+            encoding="utf-8")
+        env = {k: v for k, v in os.environ.items()
+               if k != "XCORE_SYSTEMD_DIR"}
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(lifecycle, "_systemd_dir",
+                                  return_value=self.systemd_dir):
+            plan = lifecycle.uninstall_plan("server", "keep-data")
+            removed = [t["path"] for t in plan["will_remove"]]
+            self.assertNotIn(
+                str(self.systemd_dir / "xcore-server.service"), removed)
+            self.assertTrue(any("疑属其他安装" in w
+                                for w in plan["warnings"]))
+            lifecycle.uninstall("server", "keep-data", yes=True)
+        self.assertTrue((self.systemd_dir
+                         / "xcore-server.service").exists())
+
     def test_symlink_escape_aborts_everything(self):
         import shutil
         shutil.rmtree(self.home / "bin")
