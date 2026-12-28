@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
@@ -438,6 +439,21 @@ class TestCert(EnvIsolated):
         self.assertFalse(c["expired"])
         self.assertIsNotNone(c["issuer"])
         self.assertIsNotNone(c["not_after"])
+
+    def test_list_certs_skips_unreadable_search_dir(self):
+        # 非 root 用户：默认搜索根含他人 0700 目录时整表不能崩，
+        # 无权限目录跳过并在 skipped_dirs 如实报告。
+        locked = self.root / "locked"
+        locked.mkdir()
+        os.environ["XCORE_CERT_DIRS"] = f"{self.cert_root}:{locked}"
+        real_access = os.access
+        with unittest.mock.patch.object(
+                cert.os, "access",
+                side_effect=lambda p, m: False if str(p) == str(locked)
+                else real_access(p, m)):
+            res = cert.list_certs()
+        self.assertEqual(res["count"], 1)
+        self.assertEqual(res["skipped_dirs"], [str(locked)])
 
     def test_check_ok_and_wildcard(self):
         res = cert.check_cert(domain="example.com")

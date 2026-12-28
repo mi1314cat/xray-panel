@@ -166,16 +166,23 @@ def cert_search_dirs():
     return out
 
 
+def _is_file_quiet(p):
+    try:
+        return p.is_file()
+    except OSError:
+        return False
+
+
 def _pair_key(cert_path):
     """同目录配对私钥：privkey.pem/key.pem 优先，其次同名 .key。"""
     d = cert_path.parent
     for name in _KEY_NAMES:
         cand = d / name
-        if cand.is_file():
+        if _is_file_quiet(cand):
             return str(cand)
     for cand in (d / (cert_path.stem + ".key"),
                  d / (d.name + ".key")):
-        if cand.is_file():
+        if _is_file_quiet(cand):
             return str(cand)
     # 面板形态：<domain>_cert.pem + <domain>_key.pem（面板实测）
     stem = cert_path.stem
@@ -184,7 +191,7 @@ def _pair_key(cert_path):
             base = stem[: -len(suffix)]
             for cand in (d / f"{base}_key.pem", d / f"{base}-key.pem",
                          d / f"{base}.key"):
-                if cand.is_file():
+                if _is_file_quiet(cand):
                     return str(cand)
     return None
 
@@ -208,7 +215,13 @@ def _discover_in(root):
     旧 cert.sh 按指纹去重的同类处理）；按 realpath 去重符号链接。
     """
     root = Path(root)
-    if not root.is_dir():
+    try:
+        if not root.is_dir():
+            return []
+    except OSError:
+        # 无权限的搜索根（如他人 0700 的 /opt/x-core/server/certs、
+        # /etc/letsencrypt/live）跳过，不让整表崩掉；list_certs
+        # 经 skipped_dirs 如实报告。
         return []
     by_dir = {}
     for dirpath, dirnames, filenames in os.walk(root):
@@ -242,8 +255,18 @@ def list_certs():
     """发现并解析全部证书。返回 dict（供 CLI --json 直接透传）。"""
     _openssl_bin()  # 无 openssl 明确报错，不返回假清单
     dirs = cert_search_dirs()
-    certs, seen_real = [], set()
+    certs, seen_real, skipped_dirs = [], set(), []
     for root in dirs:
+        # 存在但无权限读的搜索根跳过并如实报告，不崩整表
+        # （非 root 用户跑 cert list/check 的常见形态）。
+        try:
+            is_dir = Path(root).is_dir()
+        except OSError:
+            skipped_dirs.append(root)
+            continue
+        if is_dir and not os.access(root, os.R_OK | os.X_OK):
+            skipped_dirs.append(root)
+            continue
         for p in _discover_in(root):
             real = os.path.realpath(p)
             if real in seen_real:
@@ -260,7 +283,8 @@ def list_certs():
                               "expired": None, "error": e.message})
             certs.append(entry)
     certs.sort(key=lambda c: (c.get("domain") or "", c["cert_file"]))
-    return {"certs": certs, "count": len(certs), "searched_dirs": dirs}
+    return {"certs": certs, "count": len(certs), "searched_dirs": dirs,
+            "skipped_dirs": skipped_dirs}
 
 
 def _find_for_domain(domain):
