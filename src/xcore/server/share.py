@@ -220,6 +220,68 @@ def _request(method, path, body=None, admin=True, timeout=10, headers_extra=None
             detail={"retryable": True})
 
 
+
+SHARE_INSTALL_URL = ("https://raw.githubusercontent.com/mi1314cat/"
+                     "Share-Service/main/install.sh")
+
+
+def _health_ok() -> bool:
+    try:
+        _, health = _request("GET", "/api/v1/health", admin=False, timeout=4)
+    except Exception:  # noqa: BLE001 - 探测失败即视为不在
+        return False
+    return isinstance(health, dict) and health.get("status") == "ok"
+
+
+def ensure_share_service() -> bool:
+    """检测公共分享服务；缺失时自动安装（产品逻辑：不要求用户单独装）。
+
+    已健康直接返回 True（不重装、不改端口、不碰数据）。缺失时从官方
+    Share-Service 仓库拉取 install.sh 执行；XCORE_SHARE_AUTO_INSTALL=0
+    可关闭，XCORE_SHARE_INSTALLER 可指定本地安装器。非 root 明确报错。
+    返回是否刚自动安装过。"""
+    if _health_ok():
+        return False
+    if os.environ.get("XCORE_SHARE_AUTO_INSTALL", "1") == "0":
+        raise RuntimeFailure(
+            "公共分享服务不在，且 XCORE_SHARE_AUTO_INSTALL=0 已关闭自动安装；"
+            "请手动安装 Share-Service 后重试",
+            code="SHARE_SERVICE_UNREACHABLE", detail={"retryable": True})
+    if hasattr(os, "geteuid") and os.geteuid() != 0:
+        raise RuntimeFailure(
+            "公共分享服务不在，自动安装需要 root；请用 sudo 运行，"
+            "或先手动安装 Share-Service",
+            code="SHARE_SERVICE_UNREACHABLE", detail={"retryable": True})
+    import subprocess
+    import tempfile
+    local = os.environ.get("XCORE_SHARE_INSTALLER", "").strip()
+    if local:
+        if not Path(local).is_file():
+            raise RuntimeFailure(f"本地分享服务安装器不存在: {local}",
+                                 code="SHARE_INSTALL_FAILED")
+        installer = local
+    else:
+        fd, installer = tempfile.mkstemp(prefix="proxy-share-service-",
+                                         suffix="-install.sh")
+        os.close(fd)
+        try:
+            urllib.request.urlretrieve(SHARE_INSTALL_URL, installer)
+        except Exception as e:  # noqa: BLE001
+            raise RuntimeFailure(
+                f"下载分享服务安装器失败 ({SHARE_INSTALL_URL}): {e}",
+                code="SHARE_INSTALL_FAILED", detail={"retryable": True})
+    r = subprocess.run(["bash", installer], check=False)
+    if r.returncode != 0:
+        raise RuntimeFailure("公共分享服务自动安装失败",
+                             code="SHARE_INSTALL_FAILED",
+                             detail={"retryable": True})
+    if not _health_ok():
+        raise RuntimeFailure("分享服务装上了但健康检查没过",
+                             code="SHARE_INSTALL_FAILED",
+                             detail={"retryable": True})
+    return True
+
+
 def status():
     """健康状态恒走回环管理面；公开面探活单独字段、失败不影响 active。"""
     try:
@@ -452,6 +514,8 @@ def create_share(node_ids=None, ttl_hours=None, max_uses=None, name=None,
         "meta": {"name": name, "node_ids": [i for i, _ in pairs],
                  "format": fmt, "source": "xcore"},
     }
+    if ensure_share_service():
+        warnings.append("公共分享服务此前不在，已自动安装")
     # 幂等键 + 有限重试：超时/5xx 重试不会造重复链接（服务端重放原记录）
     idem = uuid.uuid4().hex
     try:
