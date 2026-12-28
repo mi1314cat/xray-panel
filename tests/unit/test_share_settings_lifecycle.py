@@ -424,6 +424,11 @@ class TestUpdate(LifecycleBase):
         with self.assertRaises(UsageError):
             lifecycle.update_apply(str(src))
         same = self.make_source("0.1.0")
+        # 同 VERSION 但程序文件不一致 = 旧缓存/混装, 必须修复重装
+        result = lifecycle.update_apply(str(same), yes=True)
+        self.assertTrue(result["updated"])
+        self.assertTrue(result["repair"])
+        # 修复后再跑: 文件一致, 真空操作
         result = lifecycle.update_apply(str(same), yes=True)
         self.assertFalse(result["updated"])
 

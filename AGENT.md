@@ -7,7 +7,7 @@ Xray Core 管理项目：服务端建节点 + 客户端管理，统一入口 `xc
 一条一键命令，进去选服务端/客户端：
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/mi1314cat/xray-panel/main/install.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/mi1314cat/xray-panel/main/install.sh || curl --noproxy '*' -fsSL https://raw.githubusercontent.com/mi1314cat/xray-panel/main/install.sh)  # 失效代理变量时自动直连兜底
 ```
 
 非交互（其他项目调用）：`install.sh --role server|client --non-interactive`。

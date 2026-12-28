@@ -15,6 +15,35 @@
 # 可用环境变量覆盖来源：XCORE_REPO（owner/repo）、XCORE_REF（分支/标签）。
 set -euo pipefail
 
+# 失效代理变量自愈: 历史遗留 http_proxy 指向已停端口时 curl 全走死代理,
+# 一键第一步就挂。显式设置也要验活: TCP 连不上摘除回落直连, 连得上保留。
+proxy_alive() { # $1=代理URL; 解析不出 host:port 返回 0 (不乱摘)
+  local v="$1" hostport host port
+  hostport="${v#*://}"; hostport="${hostport%%/*}"; hostport="${hostport##*@}"
+  if [[ "$hostport" == \[*\]:* ]]; then
+    host="${hostport%%]*}"; host="${host#[}"; port="${hostport##*:}"
+  elif [[ "$hostport" == *:* ]]; then
+    host="${hostport%:*}"; port="${hostport##*:}"
+  else
+    host="$hostport"; port=""
+    case "$v" in socks*) port=1080 ;; https://*) port=443 ;; *) port=80 ;; esac
+  fi
+  [[ -n "$host" && "$port" =~ ^[0-9]+$ ]] || return 0
+  timeout 2 bash -c "exec 3<>/dev/tcp/$host/$port" 2>/dev/null
+}
+proxy_sanitize() {
+  local var val
+  for var in https_proxy http_proxy all_proxy HTTPS_PROXY HTTP_PROXY ALL_PROXY; do
+    val="${!var:-}"
+    [[ -n "$val" ]] || continue
+    if ! proxy_alive "$val"; then
+      echo "警告: 代理变量 $var=$val 连不上 (失效端口?), 已摘除, 改走直连" >&2
+      unset "$var"
+    fi
+  done
+}
+proxy_sanitize
+
 REPO="${XCORE_REPO:-mi1314cat/xray-panel}"
 REF="${XCORE_REF:-main}"
 XCORE_HOME="${XCORE_HOME:-/opt/x-core}"
@@ -86,7 +115,8 @@ if [[ -z "$SRC" ]]; then
   TMPDIR_WORK="$(mktemp -d)"
   URL="https://codeload.github.com/${REPO}/tar.gz/refs/heads/${REF}"
   echo "从 GitHub 拉取 X Core: ${REPO}@${REF}" >&2
-  if ! curl -fsSL --retry 3 -o "$TMPDIR_WORK/src.tar.gz" "$URL"; then
+  if ! curl -fsSL --retry 3 -o "$TMPDIR_WORK/src.tar.gz" "$URL" \
+     && ! curl --noproxy '*' -fsSL --retry 2 -o "$TMPDIR_WORK/src.tar.gz" "$URL"; then
     echo "下载失败: $URL（检查网络与仓库/分支是否存在）" >&2
     exit 1
   fi
@@ -112,7 +142,17 @@ echo "X Core 版本: $VERSION（来源: $SRC）" >&2
 
 if [[ "$SRC" != "$XCORE_HOME" ]]; then
   mkdir -p "$XCORE_HOME"
+  # 先清程序目录再覆盖: 只 cp -a 叠加会让已删除/改名的旧文件永久残留,
+  # 新旧混装 (旧缓存装旧文件的同类坑)。只清程序项, 不碰 server/client
+  # 数据目录与 private。
+  for item in bin src landing docs; do
+    [[ -d "$XCORE_HOME/$item" && ! -L "$XCORE_HOME/$item" ]] && rm -rf "$XCORE_HOME/$item"
+  done
   cp -a "$SRC/bin" "$SRC/src" "$SRC/VERSION" "$SRC/README.md" "$XCORE_HOME/"
+  # 落盘校验: 复制没真替换就明确报错, 不静默装半成品
+  cmp -s "$SRC/bin/xcore" "$XCORE_HOME/bin/xcore" \
+    && cmp -s "$SRC/VERSION" "$XCORE_HOME/VERSION" \
+    || { echo "程序文件复制校验失败（$XCORE_HOME 与来源不一致），中止" >&2; exit 1; }
   [[ -f "$SRC/install.sh" ]] && cp -a "$SRC/install.sh" "$XCORE_HOME/"
   [[ -d "$SRC/landing" ]] && cp -a "$SRC/landing" "$XCORE_HOME/"
   [[ -d "$SRC/docs" ]] && cp -a "$SRC/docs" "$XCORE_HOME/"

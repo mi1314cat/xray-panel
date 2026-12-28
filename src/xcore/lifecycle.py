@@ -117,7 +117,14 @@ def _resolve_source(source):
 
 def _fetch(url, timeout=30):
     req = urllib.request.Request(url, headers={"User-Agent": "xcore-update"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    try:
+        resp_ctx = urllib.request.urlopen(req, timeout=timeout)
+    except Exception:
+        # 失效代理变量 (指向已停端口) 会让 urllib 全走死代理; 直连重试一次
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}))
+        resp_ctx = opener.open(req, timeout=timeout)
+    with resp_ctx as resp:
         return resp.read()
 
 
@@ -246,6 +253,58 @@ def update_apply(source=None, yes=False):
     return _apply_from(src, source_version)
 
 
+def _tree_digest(base):
+    import hashlib
+    out = {}
+    if not base.exists():
+        return out
+    files = [base] if base.is_file() else sorted(
+        p for p in base.rglob("*") if p.is_file()
+        and "__pycache__" not in p.parts)
+    for p in files:
+        rel = p.name if base.is_file() else str(p.relative_to(base))
+        try:
+            out[rel] = hashlib.sha256(p.read_bytes()).hexdigest()
+        except OSError:
+            out[rel] = "unreadable"
+    return out
+
+
+def _program_differs(src, home):
+    """同 VERSION 但程序文件不一致 = 旧缓存/半成品混装, 需要修复重装。"""
+    for item in UPDATE_ITEMS:
+        if (src / item).exists() and \
+                _tree_digest(src / item) != _tree_digest(home / item):
+            return True
+    return False
+
+
+def _restart_active_units(exclude=()):
+    """更新后重启正在运行的 xcore 服务加载新代码; 停着的不擅自拉起。
+
+    只换文件不重启, webui/landing/share 等 Python 常驻进程仍跑旧代码
+    (与 SB 分发服务同类坑)。内核服务一并重启, 配置由管线生成不变。
+    """
+    restarted = []
+    if paths.service_mode() != "systemd":
+        return restarted
+    for unit in ALL_UNITS:
+        if not unit.endswith(".service") or unit in exclude:
+            continue
+        try:
+            active = subprocess.run(
+                ["systemctl", "is-active", unit],
+                capture_output=True, text=True, timeout=10)
+            if active.stdout.strip() != "active":
+                continue
+            subprocess.run(["systemctl", "restart", unit],
+                           capture_output=True, text=True, timeout=30)
+            restarted.append(unit)
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return restarted
+
+
 def _apply_from(src, source_version):
     home = paths.home()
     if src.resolve() == home.resolve() or home.resolve() in \
@@ -254,10 +313,11 @@ def _apply_from(src, source_version):
                               code="BAD_UPDATE_SOURCE")
     current = local_version()
     cmp = _compare(source_version, current)
-    if cmp == 0:
+    if cmp == 0 and not _program_differs(src, home):
         return {"updated": False, "current_version": current,
                 "source_version": source_version, "source": str(src),
-                "warnings": [], "note": "已是该版本，未做任何改动"}
+                "warnings": [], "note": "已是该版本且程序文件一致，未做任何改动"}
+    repair = cmp == 0
     warnings = []
     if cmp is not None and cmp < 0:
         warnings.append(f"降级更新：{current} -> {source_version}")
@@ -345,11 +405,13 @@ def _apply_from(src, source_version):
                              code="UPDATE_FAILED", detail=detail)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
-    return {"updated": True, "from_version": current,
+    restarted = _restart_active_units()
+    return {"updated": True, "repair": repair, "from_version": current,
             "to_version": source_version, "source": str(src),
             "backup": str(backup), "warnings": warnings,
+            "restarted_services": restarted,
             "note": "程序文件已更新；内核未动（独立更新）；"
-                    "运行中服务需重启后使用新代码"}
+                    "运行中服务已重启加载新代码"}
 
 
 # ---------------------------------------------------------------- 卸载

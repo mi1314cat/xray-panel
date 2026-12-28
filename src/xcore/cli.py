@@ -183,6 +183,9 @@ def do_install(opts, yes):
         health["service_active"] = service.is_active()
         if not health["service_active"]:
             raise XCoreError("安装后服务未处于 active 状态", code="HEALTH_FAILED")
+        # 更新重装后 landing/share 等 Python 常驻进程也要加载新代码
+        health["aux_restarted"] = lifecycle._restart_active_units(
+            exclude=(service.UNIT, client_core.UNIT))
     reconcile = {}
     # keep-data 重装协调：有回落引用节点则恢复 landing 单元/服务；
     # entry=nginx 节点缺插入段只警告并给命令，绝不静默改 Nginx。
@@ -236,6 +239,9 @@ def do_install_client(opts):
         if not health["service_active"]:
             raise XCoreError("安装后客户端服务未处于 active 状态",
                              code="HEALTH_FAILED")
+        # 更新重装后 webui/dialer 等 Python 常驻进程也要加载新代码
+        health["aux_restarted"] = lifecycle._restart_active_units(
+            exclude=(service.UNIT, client_core.UNIT))
     reconcile = {}
     try:
         ws = client_webui.status()
