@@ -49,7 +49,16 @@ def _endpoint(node, public_host):
     if node.get("entry") == "nginx":
         host = meta.get("domain") or public_host or "127.0.0.1"
         return host, int(meta.get("external_port") or 443), "tls"
-    host = public_host or meta.get("domain") or detect_public_host() or "127.0.0.1"
+    if public_host:
+        host = public_host
+    elif node.get("security") == "tls":
+        # TLS 档连接地址须与证书域名一致（SNI/校验），域名优先
+        host = meta.get("domain") or detect_public_host() or "127.0.0.1"
+    else:
+        # Reality/明文直连档：域名只是证书/SNI 用途（批量时为 TLS 档
+        # 必填），未必解析到本机；产物地址优先探测公网 IP，
+        # 否则跳过 --public-host 的用户拿到全连不上的域名链接。
+        host = detect_public_host() or meta.get("domain") or "127.0.0.1"
     # 明文 VLESS/Trojan（无 Encryption）内核只允许连私网地址，
     # 回环档产物必须指向 127.0.0.1，否则客户端配置被内核拒绝
     if node["protocol"] in ("vless", "trojan") \

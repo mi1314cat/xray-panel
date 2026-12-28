@@ -108,6 +108,36 @@ class TestLinkRoundtrip(unittest.TestCase):
         self.assertEqual(outbound["settings"]["port"], 443)
         self.assertEqual(outbound["streamSettings"]["security"], "tls")
 
+    def test_direct_link_host_prefers_detected_ip_over_cert_domain(self):
+        # 批量时域名为 TLS 档必填、跳过 --public-host：Reality 直连
+        # 产物地址须用探测公网 IP，不能用未必解析到本机的证书域名
+        from unittest import mock
+        node = server_node("vless", "raw", "reality", {"uuid": UUID},
+                           sp=REALITY_SP, adv={"flow": "xtls-rprx-vision"},
+                           meta={"domain": "cert-only.example.com"})
+        with mock.patch.object(gen_client, "detect_public_host",
+                               return_value="203.0.113.10"):
+            outbound, _ = links.parse_link(gen_client.share_link(node))
+        self.assertEqual(outbound["settings"]["address"], "203.0.113.10")
+
+    def test_tls_link_host_keeps_domain(self):
+        from unittest import mock
+        node = server_node("vless", "xhttp", "tls", {"uuid": UUID},
+                           tp={"path": "/xh"}, sp=TLS_SP,
+                           meta={"domain": "example.com"})
+        with mock.patch.object(gen_client, "detect_public_host",
+                               return_value="203.0.113.10"):
+            outbound, _ = links.parse_link(gen_client.share_link(node))
+        self.assertEqual(outbound["settings"]["address"], "example.com")
+
+    def test_explicit_public_host_wins(self):
+        node = server_node("vless", "raw", "reality", {"uuid": UUID},
+                           sp=REALITY_SP, adv={"flow": "xtls-rprx-vision"},
+                           meta={"domain": "cert-only.example.com"})
+        outbound, _ = links.parse_link(
+            gen_client.share_link(node, "198.51.100.7"))
+        self.assertEqual(outbound["settings"]["address"], "198.51.100.7")
+
     def test_reject_singbox_protocols(self):
         for scheme in ("tuic", "anytls", "naive"):
             with self.assertRaises(ValidationError):

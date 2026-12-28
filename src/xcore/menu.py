@@ -156,7 +156,7 @@ def _server_node_add():
         return
     if port is not None:
         args["port"] = port
-    public_host = _ask("公网地址 --public-host（回车跳过）: ")
+    public_host = _ask("公网地址 --public-host（回车=自动探测公网IP，域名仅作证书/SNI）: ")
     if public_host:
         args["public_host"] = public_host
     # 默认监听只是默认值，用户可改（含回环档改公网）
@@ -246,7 +246,7 @@ def _server_batch_add():
     prefix = _ask("名称前缀 --name-prefix（回车跳过）: ")
     if prefix:
         args["name_prefix"] = prefix
-    public_host = _ask("公网地址 --public-host（回车跳过）: ")
+    public_host = _ask("公网地址 --public-host（回车=自动探测公网IP，域名仅作证书/SNI）: ")
     if public_host:
         args["public_host"] = public_host
     listen = _ask("全批监听覆盖 --listen（回车=各档默认监听；"
@@ -326,6 +326,16 @@ def _server_share_create():
                 if nodes_raw else None)
     _dump(server_share.create_share(node_ids=node_ids, ttl_hours=ttl,
                                     max_uses=max_uses, name=name))
+
+
+def _server_share_revoke():
+    _server_share_list()
+    share_id = _ask("要吊销的分享 id（回车取消）: ")
+    if not share_id:
+        return
+    if not _confirm(f"吊销分享 {share_id}"):
+        return
+    _dump(server_share.revoke_share(share_id))
 
 
 def _server_fallback_status():
@@ -424,6 +434,31 @@ def _client_subscription_update():
     if not sub_id:
         return
     _dump(client_subs.update_subscription(sub_id))
+
+
+def _client_subscription_add():
+    # 订阅 URL 含令牌：只收集文件路径（等价 --url-file/--file），
+    # 不经菜单输入 URL 文本（同链接文件原则）
+    path = _ask("订阅 URL 文件 --url-file（回车改用本地内容文件）: ")
+    if path:
+        name = _ask("订阅名 --name（回车自动）: ") or None
+        _dump(client_subs.add_subscription(url_file=path, name=name))
+        return
+    path = _ask("订阅内容文件 --file（回车取消）: ")
+    if not path:
+        return
+    name = _ask("订阅名 --name（回车自动）: ") or None
+    _dump(client_subs.add_subscription(file=path, name=name))
+
+
+def _client_subscription_delete():
+    _client_subscription_list()
+    sub_id = _ask("要删除的订阅 id（回车取消）: ")
+    if not sub_id:
+        return
+    if not _confirm(f"删除订阅 {sub_id}（其节点一并删除）"):
+        return
+    _dump(client_subs.delete_subscription(sub_id))
 
 
 def _client_service_status():
@@ -565,6 +600,7 @@ MENU = [
         ("出站列表", "server outbound list", _server_outbound_list),
         ("路由查看", "server routing show", _server_routing_show),
         ("DNS 查看", "server dns show", _server_dns_show),
+        ("吊销分享", "server share revoke", _server_share_revoke),
     ]),
     ("客户端", [
         ("节点列表", "client node list", _client_node_list),
@@ -603,6 +639,10 @@ MENU = [
          "client dialer enable", lambda: _dump(client_dialer.enable())),
         ("Browser Dialer 关闭", "client dialer disable",
          lambda: _dump(client_dialer.disable())),
+        ("订阅新增（URL/内容文件）", "client subscription add",
+         _client_subscription_add),
+        ("订阅删除", "client subscription del",
+         _client_subscription_delete),
     ]),
     ("系统", [
         ("全局状态", "status", _system_status),

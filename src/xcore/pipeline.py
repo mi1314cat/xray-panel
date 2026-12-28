@@ -82,9 +82,10 @@ def _restore_snapshot(backup_id):
 
 
 def _public_host(node):
+    # 只传显式公网地址；域名不冒充连接地址，交 gen_client._endpoint
+    # 按档位决定（TLS 用域名、直连档探测公网 IP）。
     return (node.get("meta", {}).get("public_host")
-            or os.environ.get("XCORE_PUBLIC_HOST")
-            or node.get("meta", {}).get("domain"))
+            or os.environ.get("XCORE_PUBLIC_HOST"))
 
 
 def _refresh_cert_copies(nodes):
