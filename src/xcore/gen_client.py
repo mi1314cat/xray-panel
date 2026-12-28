@@ -162,8 +162,10 @@ def outbound(node, public_host=None):
             tls["alpn"] = ["h2"]
         elif transport == "hysteria":
             tls["alpn"] = ["h3"]
-        if sp.get("ech_config_list"):
+        if sp.get("ech_config_list") and not node.get("meta", {}).get("cdn"):
             tls["echConfigList"] = sp["ech_config_list"]
+        if node.get("meta", {}).get("cdn") and transport == "websocket":
+            tls["alpn"] = ["http/1.1"]  # CF边缘WS只认http/1.1,自有ECH不成立
         ss["tlsSettings"] = tls
     elif security == "reality":
         r = sp["reality"]
@@ -244,8 +246,10 @@ def _query(node, host, security):
         q["fp"] = adv_p.get("fingerprint") or "chrome"
         if adv_p.get("alpn"):
             q["alpn"] = ",".join(adv_p["alpn"])
-        if sp.get("ech_config_list"):
+        if sp.get("ech_config_list") and not node.get("meta", {}).get("cdn"):
             q["ech"] = sp["ech_config_list"]
+        if node.get("meta", {}).get("cdn") and node["transport"] == "websocket":
+            q["alpn"] = "http/1.1"
     elif security == "reality":
         r = sp["reality"]
         q.update({"sni": r["server_names"][0],

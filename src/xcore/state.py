@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import paths
-from .errors import NotFoundError
+from .errors import NotFoundError, ValidationError
 
 RESERVED_PORTS = {22, 2222, 80, 443, 8443, 9443, 18090}
 DIRECT_PORT_RANGE = (20000, 29999)
@@ -59,9 +59,15 @@ def list_nodes():
 
 def get_node(node_id: str):
     p = node_path(node_id)
-    if not p.exists():
-        raise NotFoundError(f"节点不存在: {node_id}", code="NODE_NOT_FOUND")
-    return json.loads(p.read_text(encoding="utf-8"))
+    if p.exists():
+        return json.loads(p.read_text(encoding="utf-8"))
+    matches = [n for n in list_nodes() if n.get("name") == node_id]
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        raise ValidationError(f"名称匹配多个节点，请用 id: {node_id}",
+                              code="AMBIGUOUS_NODE")
+    raise NotFoundError(f"节点不存在: {node_id}", code="NODE_NOT_FOUND")
 
 
 def listening_ports():
