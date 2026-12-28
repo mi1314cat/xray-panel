@@ -44,21 +44,14 @@ v26.12.22，SHA256 校验 + 版本锁定）。
 版本后部署到 `/opt/x-core`）：
 
 ```bash
-# 服务端
-bash <(curl -fsSL https://raw.githubusercontent.com/mi1314cat/xray-panel/main/install.sh) --role server
-# 客户端
-bash <(curl -fsSL https://raw.githubusercontent.com/mi1314cat/xray-panel/main/install.sh) --role client
-# 非交互（只安装不进菜单）
-bash <(curl -fsSL https://raw.githubusercontent.com/mi1314cat/xray-panel/main/install.sh) --role server --non-interactive
+bash <(curl -fsSL https://raw.githubusercontent.com/mi1314cat/xray-panel/main/install.sh)
 ```
 
-已 clone 本仓库时也可本地安装：
+一条命令，进去再选装服务端还是客户端。已 clone 本仓库时也可本地
+运行 `./install.sh`，同样进去选。
 
-```bash
-./install.sh --role server
-./install.sh --role client --non-interactive
-xcore --json kernel status
-```
+其他项目/脚本非交互调用时显式传角色：
+`install.sh --role server|client --non-interactive`。
 
 程序更新默认从本仓库拉取（`xcore --json update --check` 查版本，
 `xcore --json --yes update` 应用，失败回滚；`--from <本地目录>`

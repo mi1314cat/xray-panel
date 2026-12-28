@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 # X Core 一键安装入口。
 #
-# 从 GitHub 一键拉取安装（服务端 / 客户端）：
-#   bash <(curl -fsSL https://raw.githubusercontent.com/mi1314cat/xray-panel/main/install.sh) --role server
-#   bash <(curl -fsSL https://raw.githubusercontent.com/mi1314cat/xray-panel/main/install.sh) --role client
+# 从 GitHub 一键拉取安装（一条命令，进去再选服务端 / 客户端）：
+#   bash <(curl -fsSL https://raw.githubusercontent.com/mi1314cat/xray-panel/main/install.sh)
 #
 # 本地目录安装（已 clone 本仓库时）：
-#   ./install.sh --role server
-#   ./install.sh --role client --non-interactive
+#   ./install.sh
+# 非交互调用（其他项目 / 脚本）：--role server|client [--non-interactive]
 #
 # 逻辑：脚本旁存在完整程序文件（bin/ src/ VERSION）时用本地源；
 # 否则从 GitHub 仓库 mi1314cat/xray-panel 下载源码包，校验结构
@@ -29,14 +28,42 @@ while [[ $# -gt 0 ]]; do
     --from-github) FORCE_REMOTE=1; shift ;;
     --ref) REF="${2:-}"; shift 2 ;;
     -h|--help)
-      echo "用法: install.sh --role server|client [--non-interactive] [--from-github] [--ref <分支/标签>]"
+      echo "用法: install.sh [--role server|client] [--non-interactive] [--from-github] [--ref <分支/标签>]"
+      echo "不带 --role 时交互选择服务端/客户端；非交互调用请显式传 --role。"
       exit 0 ;;
     *) echo "未知参数: $1" >&2; exit 2 ;;
   esac
 done
-if [[ "$ROLE" != "server" && "$ROLE" != "client" ]]; then
-  echo "缺少或非法的必填参数 --role server|client" >&2
+if [[ -n "$ROLE" && "$ROLE" != "server" && "$ROLE" != "client" ]]; then
+  echo "非法的 --role 值: $ROLE（应为 server 或 client）" >&2
   exit 2
+fi
+if [[ -z "$ROLE" ]]; then
+  # 一条一键命令、进去再选角色；无终端或显式非交互时不提问，明确报错。
+  if [[ "$NON_INTERACTIVE" == 1 ]]; then
+    echo "非交互模式必须指定 --role server|client" >&2
+    exit 2
+  fi
+  if [[ -t 0 ]]; then
+    INPUT_SRC=/dev/stdin
+  elif (exec 3</dev/tty) 2>/dev/null; then
+    INPUT_SRC=/dev/tty
+  else
+    echo "无可用终端选择角色；非交互调用请传 --role server|client" >&2
+    exit 2
+  fi
+  echo "X Core 一键安装" >&2
+  echo "  1. 服务端" >&2
+  echo "  2. 客户端" >&2
+  echo "  0. 退出" >&2
+  printf '请输入选项 [0-2]: ' >&2
+  read -r CHOICE < "$INPUT_SRC" || CHOICE=""
+  case "$CHOICE" in
+    1|server) ROLE=server ;;
+    2|client) ROLE=client ;;
+    0) exit 0 ;;
+    *) echo "无效选项: ${CHOICE:-（空）}" >&2; exit 2 ;;
+  esac
 fi
 
 # 定位本地源：脚本真实路径旁有完整程序文件才算本地安装
