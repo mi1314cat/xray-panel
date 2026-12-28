@@ -178,6 +178,7 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=full
 ProtectHome=read-only
+ReadWritePaths={paths.client_root()}
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 
 [Install]

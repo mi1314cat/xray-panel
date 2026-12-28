@@ -214,7 +214,7 @@ Share-Service 服务端以 0600 记录文件明文保存（不是只存 sha256�
 
 ## 环境变量
 
-路径与部署：`XCORE_HOME`（默认 `/opt/x-core`）/ `XCORE_SERVER_ROOT` /
+路径与部署：`XCORE_HOME`（默认 `/root/catmi/xray`，旧 `/opt/x-core` 自动迁移+软链兼容）/ `XCORE_SERVER_ROOT` /
 `XCORE_CLIENT_ROOT` / `XCORE_KERNEL_BIN` / `XCORE_PUBLIC_HOST` /
 `XCORE_CERT_DIRS` / `XCORE_SHARE_ADMIN_URL` / `XCORE_SHARE_SERVICE_URL` /
 `XCORE_SHARE_PUBLIC_BASE` / `XCORE_SHARE_PROVIDER` /

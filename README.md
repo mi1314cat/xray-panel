@@ -1,6 +1,6 @@
 # X Core
 
-独立的 Xray Core 管理项目（当前版本 0.6.6，见 `VERSION`）：统一入口
+独立的 Xray Core 管理项目（当前版本 0.6.7，见 `VERSION`）：统一入口
 `xcore`，交互菜单与非交互 CLI 共用同一套 Python 核心函数，服务端与
 客户端同一程序、按子命令分角色。内核只用 XTLS 官方构建（基线
 v26.12.22，SHA256 校验 + 版本锁定）。
@@ -41,7 +41,7 @@ v26.12.22，SHA256 校验 + 版本锁定）。
 ## 安装
 
 一键拉取安装（从本仓库 `mi1314cat/xray-panel` 拉取，校验结构与
-版本后部署到 `/opt/x-core`）：
+版本后部署到 `/root/catmi/xray`（旧 `/opt/x-core` 自动迁移并留软链））：
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/mi1314cat/xray-panel/main/install.sh)

@@ -10,7 +10,8 @@
 #
 # 逻辑：脚本旁存在完整程序文件（bin/ src/ VERSION）时用本地源；
 # 否则从 GitHub 仓库 mi1314cat/xray-panel 下载源码包，校验结构
-# 与 VERSION 后部署到 XCORE_HOME（默认 /opt/x-core），再调
+# 与 VERSION 后部署到 XCORE_HOME（默认 /root/catmi/xray，/root/catmi
+# 统一根；旧 /opt/x-core 自动迁移并留软链兼容），再调
 # xcore install。下载/校验失败明确报错退出，绝不静默继续。
 # 可用环境变量覆盖来源：XCORE_REPO（owner/repo）、XCORE_REF（分支/标签）。
 set -euo pipefail
@@ -46,7 +47,16 @@ proxy_sanitize
 
 REPO="${XCORE_REPO:-mi1314cat/xray-panel}"
 REF="${XCORE_REF:-main}"
-XCORE_HOME="${XCORE_HOME:-/opt/x-core}"
+# 统一根 /root/catmi/xray。XCORE_HOME 显式覆盖保留；仅默认根（或显式
+# XCORE_MIGRATE_FROM）才做旧路径迁移，隔离安装（XCORE_HOME=/tmp/...）
+# 绝不搬动/劫持现网 /opt/x-core。
+XCORE_DEFAULT_HOME="/root/catmi/xray"
+XCORE_OLD_HOME="${XCORE_MIGRATE_FROM:-/opt/x-core}"
+if [[ -n "${XCORE_HOME:-}" ]]; then
+  XCORE_HOME_EXPLICIT=1
+else
+  XCORE_HOME="$XCORE_DEFAULT_HOME"; XCORE_HOME_EXPLICIT=0
+fi
 ROLE=""
 NON_INTERACTIVE=0
 FORCE_REMOTE=0
@@ -94,6 +104,45 @@ if [[ -z "$ROLE" ]]; then
     *) echo "无效选项: ${CHOICE:-（空）}" >&2; exit 2 ;;
   esac
 fi
+
+# ---- 旧路径迁移 + 兼容软链 + 非 root 服务用户穿透 ----
+# 服务以 xcore 用户跑，/root 默认 0700 会挡死 ExecStart/配置读取；
+# 只给祖先目录加 o+x（711 穿透，不可列目录），数据目录本身仍 0700。
+ensure_traverse() {
+  local d="$1"
+  while [[ "$d" == /root || "$d" == /root/* ]]; do
+    chmod o+x "$d" 2>/dev/null || true
+    [[ "$d" == /root ]] && break
+    d="$(dirname "$d")"
+  done
+}
+migrate_legacy_home() {
+  [[ "$XCORE_HOME_EXPLICIT" == 0 || -n "${XCORE_MIGRATE_FROM:-}" ]] || return 0
+  local old="$XCORE_OLD_HOME" new="$XCORE_HOME"
+  [[ "$old" != "$new" ]] || return 0
+  if [[ -L "$old" ]]; then
+    [[ "$(readlink -f "$old" 2>/dev/null)" == "$(readlink -f "$new" 2>/dev/null)" ]] \
+      && return 0
+    echo "警告: 旧路径 $old 是指向别处的软链，未动它" >&2; return 0
+  fi
+  if [[ -d "$old" ]]; then
+    if [[ -e "$new" && -n "$(ls -A "$new" 2>/dev/null)" ]]; then
+      echo "警告: 旧 $old 与新 $new 同时存在且新目录非空，不自动合并；" >&2
+      echo "      本次装到 $new，旧数据请人工核对后处理" >&2
+      return 0
+    fi
+    mkdir -p "$(dirname "$new")"
+    rmdir "$new" 2>/dev/null || true
+    echo "迁移旧安装: $old -> $new（旧路径留软链兼容）" >&2
+    mv "$old" "$new" || { echo "迁移失败: $old -> $new，中止" >&2; exit 1; }
+    ln -s "$new" "$old" || echo "警告: 旧路径软链创建失败: $old" >&2
+  elif [[ -d "$new" && ! -e "$old" && -w "$(dirname "$old")" ]]; then
+    # 已迁移过但兼容软链被删：补回，PCC/旧脚本仍可按旧路径调用
+    ln -s "$new" "$old" 2>/dev/null || true
+  fi
+}
+migrate_legacy_home
+ensure_traverse "$(dirname "$XCORE_HOME")"
 
 # 定位本地源：脚本真实路径旁有完整程序文件才算本地安装
 SRC=""
@@ -164,12 +213,20 @@ if [[ "$SRC" != "$XCORE_HOME" ]]; then
 fi
 chmod +x "$XCORE_HOME/bin/xcore" "$XCORE_HOME/install.sh" 2>/dev/null || true
 chmod a+x "$XCORE_HOME" 2>/dev/null || true
+ensure_traverse "$(dirname "$XCORE_HOME")"
 for item in bin src landing docs VERSION README.md install.sh; do
   [[ -e "$XCORE_HOME/$item" ]] && chmod -R a+rX "$XCORE_HOME/$item" 2>/dev/null || true
 done
 [[ -d "$XCORE_HOME/private" ]] && chmod -R go-rwx "$XCORE_HOME/private" 2>/dev/null || true
 if [[ -w /usr/local/bin ]]; then
-  ln -sf "$XCORE_HOME/bin/xcore" /usr/local/bin/xcore
+  # 命令软链留 /usr/local/bin；隔离安装不抢现网已指向别处的软链
+  if [[ ! -e /usr/local/bin/xcore && ! -L /usr/local/bin/xcore ]] \
+     || [[ "$(readlink -f /usr/local/bin/xcore 2>/dev/null)" == "$XCORE_HOME/bin/xcore" ]] \
+     || [[ "$XCORE_HOME_EXPLICIT" == 0 ]]; then
+    ln -sf "$XCORE_HOME/bin/xcore" /usr/local/bin/xcore
+  else
+    echo "提示: /usr/local/bin/xcore 已指向其他安装，隔离安装未改动它" >&2
+  fi
 fi
 export XCORE_HOME
 if [[ "$NON_INTERACTIVE" == 1 ]]; then

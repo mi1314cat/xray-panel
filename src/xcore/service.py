@@ -55,6 +55,15 @@ def ensure_user_and_ownership():
         subprocess.run(["useradd", "--system", "--no-create-home",
                         "--shell", "/usr/sbin/nologin", "xcore"],
                        capture_output=True, timeout=30)
+    # 统一根在 /root/catmi 下：/root 默认 0700，非 root 服务用户
+    # 穿不过去。只给祖先加 o+x（711 穿透、不可列目录），
+    # 数据目录本身仍 0700/xcore 所有。
+    for anc in paths.home().parents:
+        if str(anc) == "/root" or str(anc).startswith("/root/"):
+            try:
+                os.chmod(anc, os.stat(anc).st_mode | 0o001)
+            except OSError:
+                pass
     if _user_exists("xcore"):
         import pwd
         pw = pwd.getpwnam("xcore")

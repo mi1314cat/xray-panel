@@ -10,7 +10,7 @@ Xray Core 管理项目：服务端建节点 + 客户端管理，统一入口 `xc
 bash <(curl -fsSL https://raw.githubusercontent.com/mi1314cat/xray-panel/main/install.sh || curl --noproxy '*' -fsSL https://raw.githubusercontent.com/mi1314cat/xray-panel/main/install.sh)  # 失效代理变量时自动直连兜底
 ```
 
-非交互（其他项目调用）：`install.sh --role server|client --non-interactive`。
+非交互（其他项目调用）：`install.sh --role server|client --non-interactive`。默认程序根 `/root/catmi/xray`（旧 `/opt/x-core` 自动迁移+软链兼容，unit 留 `/etc/systemd/system`，命令软链 `/usr/local/bin/xcore`，`XCORE_HOME` 可覆盖；`/root`+`/root/catmi` 只加 711 穿透供 xcore 服务用户）。
 
 ## 非交互调用约定
 

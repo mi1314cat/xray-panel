@@ -3,8 +3,18 @@ import os
 from pathlib import Path
 
 
+DEFAULT_HOME = Path("/root/catmi/xray")
+LEGACY_HOME = Path("/opt/x-core")
+
+
 def home() -> Path:
-    return Path(os.environ.get("XCORE_HOME", "/opt/x-core"))
+    env = os.environ.get("XCORE_HOME")
+    if env:
+        return Path(env)
+    # 未迁移的旧机直跑（无 env）仍找到旧安装；新根存在优先新根
+    if DEFAULT_HOME.exists() or not LEGACY_HOME.exists():
+        return DEFAULT_HOME
+    return LEGACY_HOME
 
 
 def server_root() -> Path:

@@ -156,6 +156,7 @@ def cert_search_dirs():
         raw = [str(paths.server_root() / "certs"),
                "/etc/letsencrypt/live",
                "/etc/nginx/ssl",
+               "/root/catmi/xray/server/certs",
                "/opt/x-core/server/certs"]
     seen, out = set(), []
     for d in raw:

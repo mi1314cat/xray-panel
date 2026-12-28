@@ -213,7 +213,7 @@ xcore --json --yes server node del <id>  # 无 TTY 必须 --yes
 ## 6. 产物：分享链接 / 出站 JSON / 监听信息
 
 每节点三件产物在 `$XCORE_SERVER_ROOT/out/`（默认
-`/opt/x-core/server/out/`，权限 0600），路径从 add 的
+`/root/catmi/xray/server/out/`（旧 `/opt/x-core` 软链兼容），权限 0600），路径从 add 的
 `data.products` 或 show 的 `node.products` 取，不要自己拼猜：
 
 | 文件 | 内容 |
@@ -242,7 +242,7 @@ xcore --json --yes server node del <id>  # 无 TTY 必须 --yes
     （`data.certs[]` 含 cert_file/key_file/domain/san/days_left/
     expired），搜索目录默认
     `$XCORE_SERVER_ROOT/certs`、`/etc/letsencrypt/live`、
-    `/etc/nginx/ssl`、`/opt/x-core/server/certs`；
+    `/etc/nginx/ssl`、`/root/catmi/xray/server/certs`（及旧 `/opt/x-core/server/certs`）；
     `XCORE_CERT_DIRS`（冒号分隔）可整体覆盖，面板证书在别处时
     用它指向。
   - `xcore --json server cert check --domain <域名>`：按域名找
@@ -330,7 +330,7 @@ xcore --json --yes server node del <id>  # 无 TTY 必须 --yes
 
 ## 11. 环境变量（外部项目常用）
 
-`XCORE_HOME`（程序根，默认 `/opt/x-core`）、`XCORE_SERVER_ROOT`、
+`XCORE_HOME`（程序根，默认 `/root/catmi/xray`，旧 `/opt/x-core` 自动迁移+软链兼容）、`XCORE_SERVER_ROOT`、
 `XCORE_CLIENT_ROOT`、`XCORE_KERNEL_BIN`、`XCORE_CERT_DIRS`
 （证书搜索目录覆盖）、`XCORE_PUBLIC_HOST`（产物公网地址兜底，
 优先级低于 `--public-host`）、`XCORE_JSON=1`/`XCORE_YES=1`

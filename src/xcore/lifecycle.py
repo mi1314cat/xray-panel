@@ -475,7 +475,16 @@ def _collect_targets(role, mode):
             text = path.read_text(encoding="utf-8", errors="ignore")
         except OSError:
             return False
-        return str(home) in text or str(role_root) in text
+        if str(home) in text or str(role_root) in text:
+            return True
+        # 迁移前生成的单元引用旧路径 /opt/x-core（现为指向本 home
+        # 的兼容软链），仍属本安装
+        legacy = Path(os.environ.get("XCORE_MIGRATE_FROM", "/opt/x-core"))
+        try:
+            return legacy.is_symlink() and \
+                legacy.resolve() == home.resolve() and str(legacy) in text
+        except OSError:
+            return False
 
     units = KERNEL_UNITS if mode == "kernel-only" else ALL_UNITS
     for unit in units:
@@ -530,6 +539,16 @@ def _collect_targets(role, mode):
     elif link.exists():
         warnings.append(f"{link} 不是软链（可能是其他程序），未删除")
         kept.append({"path": str(link), "kind": "bin-file"})
+
+    # 旧路径兼容软链：指向本 home 才删（keep-data/purge 均删，
+    # 重装 install.sh 会按需重建）；指向别处不动
+    legacy = Path(os.environ.get("XCORE_MIGRATE_FROM", "/opt/x-core"))
+    if legacy.is_symlink():
+        try:
+            if legacy.resolve() == home.resolve():
+                targets.append({"path": legacy, "kind": "legacy-symlink"})
+        except OSError:
+            pass
 
     # 程序文件（逐项删，不删 home 本身，保住 home 内的角色数据）
     for item in PROGRAM_ITEMS:

@@ -6,6 +6,9 @@ ROOT="$(dirname "$(dirname "$SELF")")"
 if [[ -d "$ROOT/src/xcore" ]]; then
   export PYTHONPATH="$ROOT/src${PYTHONPATH:+:$PYTHONPATH}"
   export XCORE_HOME="${XCORE_HOME:-$ROOT}"
+elif [[ -d "/root/catmi/xray/src/xcore" ]]; then
+  export PYTHONPATH="/root/catmi/xray/src${PYTHONPATH:+:$PYTHONPATH}"
+  export XCORE_HOME="${XCORE_HOME:-/root/catmi/xray}"
 elif [[ -d "/opt/x-core/src/xcore" ]]; then
   export PYTHONPATH="/opt/x-core/src${PYTHONPATH:+:$PYTHONPATH}"
   export XCORE_HOME="${XCORE_HOME:-/opt/x-core}"
