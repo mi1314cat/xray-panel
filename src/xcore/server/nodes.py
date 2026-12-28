@@ -350,8 +350,8 @@ def _product_warnings(node):
         return warnings
     if not meta.get("public_host") and not meta.get("domain"):
         warnings.append(
-            "产物链接地址为 127.0.0.1（未设 --public-host/--domain），"
-            "仅本机可用；远程客户端导入前请 node mod --public-host <公网地址>")
+            "未设 --public-host/--domain，产物地址自动探测公网 IP；"
+            "探测失败时为 127.0.0.1 仅本机可用，可 node mod --public-host <公网地址> 指定")
     return warnings
 
 

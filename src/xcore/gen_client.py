@@ -11,6 +11,37 @@ import urllib.parse
 
 from . import gen_advanced
 
+_detected = None
+
+
+def detect_public_host():
+    """产物地址兜底：公网 IPv4，其次公网 IPv6。客户端产物绝不能默认
+    127.0.0.1（除明文回环档内核限制外）——远程客户端永远连不上。"""
+    global _detected
+    if _detected is not None:
+        return _detected
+    import ipaddress
+    import subprocess
+    _detected = ""
+    for fam in ("-4", "-6"):
+        try:
+            out = subprocess.run(
+                ["ip", fam, "-o", "addr", "show", "scope", "global"],
+                capture_output=True, text=True, timeout=5).stdout
+            for line in out.splitlines():
+                parts = line.split()
+                if len(parts) >= 4:
+                    ip = parts[3].split("/")[0]
+                    try:
+                        if ipaddress.ip_address(ip).is_global:
+                            _detected = ip
+                            return _detected
+                    except ValueError:
+                        pass
+        except Exception:  # noqa: BLE001
+            pass
+    return _detected
+
 
 def _endpoint(node, public_host):
     """客户端实际连接的 (host, port, security)：nginx 档走域名+TLS 入口。"""
@@ -18,7 +49,7 @@ def _endpoint(node, public_host):
     if node.get("entry") == "nginx":
         host = meta.get("domain") or public_host or "127.0.0.1"
         return host, int(meta.get("external_port") or 443), "tls"
-    host = public_host or meta.get("domain") or "127.0.0.1"
+    host = public_host or meta.get("domain") or detect_public_host() or "127.0.0.1"
     # 明文 VLESS/Trojan（无 Encryption）内核只允许连私网地址，
     # 回环档产物必须指向 127.0.0.1，否则客户端配置被内核拒绝
     if node["protocol"] in ("vless", "trojan") \
