@@ -52,8 +52,10 @@ def _endpoint(node, public_host):
     if public_host:
         host = public_host
     elif node.get("security") == "tls":
-        # TLS 档连接地址须与证书域名一致（SNI/校验），域名优先
-        host = meta.get("domain") or detect_public_host() or "127.0.0.1"
+        # cdn/argo attach 后 public_host 是隧道域名，产物必须指它；
+        # 否则 TLS 档连接地址须与证书域名一致，域名优先
+        host = (meta.get("public_host") if meta.get("cdn") else None) \
+            or meta.get("domain") or detect_public_host() or "127.0.0.1"
     else:
         # Reality/明文直连档：域名只是证书/SNI 用途（批量时为 TLS 档
         # 必填），未必解析到本机；产物地址优先探测公网 IP，

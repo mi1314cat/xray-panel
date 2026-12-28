@@ -286,7 +286,8 @@ def share_cmd(argv, yes):
     if action == "create":
         if pos:
             raise UsageError(f"未知参数: {pos[0]}", code="UNKNOWN_OPTION")
-        node_ids = ([s.strip() for s in opts["nodes"].split(",") if s.strip()]
+        node_ids = ([state.get_node(s.strip())["id"]
+                     for s in opts["nodes"].split(",") if s.strip()]
                     if opts.get("nodes") else None)
         try:
             ttl_hours = float(opts["ttl_hours"]) if opts.get("ttl_hours") else None
