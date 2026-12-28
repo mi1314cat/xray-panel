@@ -377,6 +377,7 @@ def show_node(node_id):
 
 def delete_node(node_id):
     existing = state.get_node(node_id)  # 不存在 -> 4
+    node_id = existing["id"]  # 按名调用时解析为真 id，否则删不掉还假成功
     # 联动顺序（设计 §5.3）：先摘 Nginx 标记段，再删节点走管线，
     # 成功后吊销/清理分享引用。Nginx 摘除失败不静默，明确报错且不删节点。
     nginx_result = None
@@ -401,13 +402,12 @@ def delete_node(node_id):
 def rename_node(node_id, name):
     if not name:
         raise UsageError("缺少必填参数 --name", code="MISSING_PARAM")
+    node_id = state.get_node(node_id)["id"]  # 按名解析真 id
     nodes = state.list_nodes()
     for n in nodes:
         if n["id"] == node_id:
             n["name"] = name
             break
-    else:
-        state.get_node(node_id)  # 抛 NotFound
     result = pipeline.apply_nodes(nodes, label=f"rename {node_id}")
     return {"id": node_id, "name": name, "backup_id": result["backup_id"],
             "health": result["health"]}
@@ -415,6 +415,7 @@ def rename_node(node_id, name):
 
 def modify_node(node_id, args):
     existing = state.get_node(node_id)
+    node_id = existing["id"]  # 按名调用（argo attach）解析真 id，否则改动被丢弃假成功
     adv = existing.get("advanced", {})
     meta = existing.get("meta", {})
     # 以现有期望状态为底，叠加显式修改项；协议组合变更走同一校验

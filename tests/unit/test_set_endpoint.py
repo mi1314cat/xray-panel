@@ -85,6 +85,18 @@ class TestSetEndpoint(unittest.TestCase):
         self.assertEqual(node["meta"]["public_host"], "tunnel.example.com")
         self.assertEqual(node["meta"]["external_port"], 443)
         self.assertTrue(node["meta"]["cdn"])
+        # argo attach 按节点名调用：改动必须落盘，不能返回新值却存旧值
+        r, data = self.run_json(
+            "server", "node", "set-endpoint", "--name", "ws1",
+            "--server", "tunnel2.example.com", "--sni", "tunnel2.example.com",
+            "--port", "443")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r, data = self.run_json("server", "node", "show", "ws1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        shown = data["data"].get("node", data["data"])
+        self.assertEqual(shown["meta"]["public_host"], "tunnel2.example.com")
+        self.assertEqual(shown["meta"]["external_port"], 443)
+        self.assertTrue(shown["meta"]["cdn"])
 
     def test_set_endpoint_refuses_shadowsocks_and_missing(self):
         r, data = self.run_json("server", "node", "add", "--preset",
