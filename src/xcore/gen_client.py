@@ -66,7 +66,12 @@ def _endpoint(node, public_host):
             and not node.get("advanced", {}).get("encryption"):
         host = "127.0.0.1"
     port = int(meta.get("external_port") or node["port"])
-    return host, port, node["security"]
+    security = node["security"]
+    if security == "none" and meta.get("cdn"):
+        # ARGO/CDN 边缘终结 TLS、明文回源：客户端连边缘必须 TLS，
+        # 产物写 security=none 会明文连 443 必失败（ENC 内层不变）。
+        security = "tls"
+    return host, port, security
 
 
 def _hostport(host, port):
