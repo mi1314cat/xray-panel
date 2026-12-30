@@ -72,11 +72,11 @@ config check→删）。当前缺失能力在 §10 明确标注「待补」，�
 | `--name` | 默认 = 节点 id | 显示名，**不唯一**（§9） |
 | `--port` | 默认自动分配 | ≥1024 且未被占用/保留；自动分配：entry=direct 用 20000–29999（回环监听也一样），entry=nginx 用 19000–19999，tls-fallback 默认 8443。保留端口 22/2222/80/443/8443/9443/18090/18080(landing) 不可分配 |
 | `--listen` | 0.0.0.0 或 127.0.0.1 | 默认：entry=nginx 或 socks/http 为 127.0.0.1，其余 0.0.0.0；其他地址退出 3 |
-| `--domain` | 域名 | security=tls 必填；entry=nginx 必填；也是 ws host / SNI / 产物地址的默认来源 |
-| `--public-host` | 主机名/IP | 产物（链接/出站）指向的公网地址，优先于 `--domain`；隧道场景填隧道公网域名 |
+| `--domain` | 域名 | security=tls 必填；entry=nginx 必填；SNI/证书域名（直连产物 server 用公网 IP，域名只作 SNI 验签） |
+| `--public-host` | IP/域名 | 直连模式只认 IP（域名不作连接地址，防 CDN 代理域名+非标端口不通）；`--cdn` 隧道场景填隧道公网域名 |
 | `--external-port` | 1–65535 | 产物指向的公网端口（如隧道 443），与入站 `--port` 独立 |
 | `--sni` | 域名，默认 `--domain` | TLS serverName；ECH 密钥也按 sni（或 domain）生成 |
-| `--cert-file` / `--key-file` | 文件路径 | security=tls **必填**，只传路径；文件不存在退出 3（`CERT_NOT_FOUND`）。见 §7 |
+| `--cert-file` / `--key-file` | 文件路径 | security=tls **必填**，只传路径；证书须与 SNI 匹配，不匹配自动选对已发现证书或退出 3（`CERT_DOMAIN_MISMATCH`）。见 §7 |
 | `--reality-target` / `--server-names a,b` | security=reality 必填 | target 无端口时自动补 :443 |
 | `--path` | 以 `/` 开头，默认随机 `/`+12 位十六进制 | websocket/xhttp/httpupgrade 用 |
 | `--host` | 默认 `--domain` | ws/xhttp/httpupgrade 的 Host |

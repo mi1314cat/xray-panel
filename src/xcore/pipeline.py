@@ -82,8 +82,9 @@ def _restore_snapshot(backup_id):
 
 
 def _public_host(node):
-    # 只传显式公网地址；域名不冒充连接地址，交 gen_client._endpoint
-    # 按档位决定（TLS 用域名、直连档探测公网 IP）。
+    # 传显式 public_host，交 gen_client._endpoint 按模式决定：
+    # 直连只认 IP（域名不冒充连接地址、探测公网 IP，SNI 保留证书
+    # 域名）；CDN/Argo 用域名+external_port(443)。
     return (node.get("meta", {}).get("public_host")
             or os.environ.get("XCORE_PUBLIC_HOST"))
 

@@ -78,6 +78,8 @@ def validate_batch(args):
         try:
             params = nodes.resolve_params(dict(node_args))
             validate.validate_combo(params)
+            # 证书/SNI 匹配预校验：整批先拦下不可用 TLS 档，不半批落地
+            validate.validate_tls_cert(params)
         except XCoreError as e:
             failures.append({"preset": preset["name"], "code": e.code,
                              "message": e.message,

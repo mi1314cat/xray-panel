@@ -61,7 +61,7 @@ NODE_VALUE_OPTS = {
     "--hy-udp-idle-timeout",
 }
 NODE_FLAG_OPTS = {"--fallbacks", "--vless-encryption",
-                  "--no-vless-encryption", "--cdn", "--ech",
+                  "--no-vless-encryption", "--cdn", "--no-cdn", "--ech",
                   "--mldsa65", "--auth", "--no-auth",
                   "--xhttp-no-grpc-header", "--xhttp-no-sse-header",
                   "--grpc-multi-mode", "--grpc-permit-without-stream"}
@@ -77,6 +77,12 @@ def _normalize_node_opts(opts):
                 "--vless-encryption 与 --no-vless-encryption 不能同用",
                 code="PARAM_CONFLICT")
         opts["vless_encryption"] = False
+    # --no-cdn：detach 回直连（产物改公网 IP+节点端口），与 --cdn 互斥
+    if opts.pop("no_cdn", None):
+        if opts.get("cdn"):
+            raise UsageError("--cdn 与 --no-cdn 不能同用",
+                             code="PARAM_CONFLICT")
+        opts["cdn"] = False
     if opts.get("external_port") is not None:
         try:
             opts["external_port"] = int(opts["external_port"])

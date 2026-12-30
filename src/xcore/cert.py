@@ -307,6 +307,15 @@ def _find_for_domain(domain):
     return matches[0]
 
 
+def find_for_domain(domain):
+    """公开版 _find_for_domain：按域名找已发现证书（无则 None）。
+
+    调用方（如 TLS 节点证书/SNI 匹配校验的自动选证）拿到候选后
+    仍须 check_cert 复核 SAN/配对/有效期，不能只凭目录名信任。
+    """
+    return _find_for_domain(domain)
+
+
 # ------------------------------------------------------------------ 校验
 def check_cert(domain=None, cert_file=None, key_file=None):
     """校验一张证书：文件存在、未过期、与私钥配对、域名匹配 SAN。

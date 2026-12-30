@@ -19,7 +19,11 @@ NODE_ADD_USAGE = """用法: xcore server node add (--preset <档位> | --protoco
 参数: --name --port --listen --domain --public-host --sni
       --cert-file --key-file --reality-target --server-names a,b
       --path --host --service-name --xhttp-mode --flow --method
-      --entry direct|nginx|tls-fallback --external-port --cdn --ech
+      --entry direct|nginx|tls-fallback --external-port --cdn|--no-cdn --ech
+直连产物 server 用公网 IP+节点端口、SNI 保留证书域名（域名经 CDN
+代理时非标端口不转发）；--cdn 才是隧道域名+--external-port(443)。
+TLS 证书须与 SNI 匹配，不匹配自动选对证书或明确报错。mod 清除：
+--public-host "" --host "" --external-port 0 --no-cdn。
       --mldsa65 --vless-encryption|--no-vless-encryption（VLESS 默认开
       ENC，回落档互斥关） --fallbacks --auth|--no-auth
 高级可选（默认官方推荐，可改）：--fingerprint --spider-x --alpn

@@ -290,6 +290,7 @@ def add_node(args):
     if params.get("entry") == "nginx" and not params.get("listen"):
         params["listen"] = "127.0.0.1"
     validate.validate_combo(params)
+    validate.validate_tls_cert(params)  # 证书/SNI 不匹配自动选证或硬报错
     # Nginx 前置回环入站用 19000-19999 段（设计 §5.5），直连用 20000 段；
     # tls-fallback 档默认 8443（设计预留回落入口，可显式改其他端口）
     port_range = (19000, 19999) if params.get("entry") == "nginx" else None
@@ -312,7 +313,7 @@ def add_node(args):
            "resolved_params": _resolved(params, node),
            "backup_id": result["backup_id"], "health": result["health"],
            "products": _product_paths(node),
-           "warnings": _product_warnings(node)}
+           "warnings": _product_warnings(node, params)}
     if landing_result is not None:
         out["landing"] = landing_result
         from . import fallback as fallback_mod
@@ -337,9 +338,14 @@ def _resolved(params, node):
     return out
 
 
-def _product_warnings(node):
+def _product_warnings(node, params=None):
     """产物地址不可远程使用时显式警告（实测）。"""
     warnings = []
+    if params and params.get("cert_auto_selected"):
+        sel = params["cert_auto_selected"]
+        warnings.append(
+            f"原证书与 SNI 域名 {sel['for_domain']} 不匹配，已自动改用"
+            f"匹配证书 {sel['cert_file']}")
     if node["protocol"] in ("socks", "http") \
             and not node.get("credentials", {}).get("username") \
             and node.get("listen") not in ("127.0.0.1", "::1"):
@@ -349,10 +355,25 @@ def _product_warnings(node):
     meta = node.get("meta", {})
     if node.get("entry") == "nginx":
         return warnings
-    if not meta.get("public_host") and not meta.get("domain"):
+    if meta.get("cdn"):
+        if not meta.get("public_host"):
+            warnings.append(
+                "CDN/Argo 模式未设 --public-host 隧道域名，产物地址"
+                "回退 domain/探测 IP，边缘入口可能不对")
+        return warnings
+    # 直连模式：产物 server 用公网 IP，域名只作 SNI/证书用途
+    from .. import gen_client
+    public_host = meta.get("public_host") or ""
+    if public_host and not gen_client._is_ip(public_host):
         warnings.append(
-            "未设 --public-host/--domain，产物地址自动探测公网 IP；"
-            "探测失败时为 127.0.0.1 仅本机可用，可 node mod --public-host <公网地址> 指定")
+            f"直连模式 --public-host 域名 {public_host} 不作连接地址"
+            "（域名经 CDN 代理时非标端口不转发），产物 server 已用"
+            "公网 IP、SNI 保留证书域名；要走隧道域名请加 --cdn "
+            "并设 --external-port 443")
+    elif not public_host and not gen_client.detect_public_host():
+        warnings.append(
+            "未设 --public-host 且探测不到公网 IP，产物地址为 "
+            "127.0.0.1 仅本机可用，可 node mod --public-host <公网IP> 指定")
     return warnings
 
 
@@ -426,8 +447,12 @@ def modify_node(node_id, args):
         "flow": args.get("flow", adv.get("flow", "")),
         "listen": args.get("listen") or existing.get("listen"),
         "name": args.get("name") or existing.get("name"),
-        "domain": args.get("domain") or meta.get("domain"),
-        "public_host": args.get("public_host") or meta.get("public_host"),
+        # 显式传空字符串 = 清除（detach 回直连时清 public_host/domain）
+        "domain": args["domain"] if args.get("domain") is not None
+        else meta.get("domain"),
+        "public_host": args["public_host"]
+        if args.get("public_host") is not None
+        else meta.get("public_host"),
         "preset": existing.get("preset"),
         "fallbacks": args.get("fallbacks")
         if args.get("fallbacks") is not None
@@ -464,12 +489,15 @@ def modify_node(node_id, args):
     params["yes"] = args.get("yes")
     tp = existing.get("transport_params", {})
     params["path"] = args.get("path") or tp.get("path")
-    params["host"] = args.get("host") or tp.get("host")
+    # host 显式空字符串 = 清除（清掉 argo 残留 Host 头）
+    params["host"] = args["host"] if args.get("host") is not None \
+        else tp.get("host")
     params["service_name"] = args.get("service_name") or tp.get("service_name")
     params["xhttp_mode"] = args.get("xhttp_mode") or tp.get("xhttp_mode")
     params["method"] = args.get("method") or existing.get(
         "credentials", {}).get("method")
     validate.validate_combo(params)
+    validate.validate_tls_cert(params)  # 证书/SNI 不匹配自动选证或硬报错
     if params.get("fallbacks"):
         from . import landing
         landing.start()
@@ -491,7 +519,7 @@ def modify_node(node_id, args):
     result = pipeline.apply_nodes(nodes, label=f"mod {node_id}")
     return {"node": state.redact(node), "backup_id": result["backup_id"],
             "health": result["health"],
-            "warnings": _product_warnings(node)}
+            "warnings": _product_warnings(node, params)}
 
 
 _DOMAIN_RE = re.compile(

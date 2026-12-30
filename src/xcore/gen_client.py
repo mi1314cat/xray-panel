@@ -1,9 +1,15 @@
 """客户端产物生成：与服务端同源（同一份期望状态），分享链接 + Xray 出站。
 
 扁平出站 settings（v26.12.22 实测：嵌套 vnext/servers/users 已不被接受）。
-entry=nginx 节点的客户端产物指向 Nginx 入口（domain:external_port，
-默认 443，security=tls），不是回环入站端口。meta.external_port 也可用于
-CDN 形态（客户端连边缘 443、源站高端口）。
+连接地址按模式区分（2026-12-30 根治：域名经 Cloudflare 代理时非标
+端口不转发，TLS 直连产物写域名+200xx 公网必不通）：
+- 直连（默认，含 TLS/Reality/明文）：server 用公网 IP（显式 IP 优先，
+  否则自动探测），端口用节点监听端口；SNI 保留真实证书域名正常验签
+  （连接地址与 SNI 解耦，TLS 校验看 SNI 不看连接 IP）。直连模式下
+  public_host/domain 填的域名只作 SNI/证书用途，不冒充连接地址。
+- CDN/Argo（meta.cdn=true）：server 用隧道/CDN 域名、端口
+  external_port（默认 443），边缘终结 TLS。
+- entry=nginx：指向 Nginx 入口 domain:external_port（默认 443，tls）。
 """
 import base64
 import json
@@ -43,37 +49,55 @@ def detect_public_host():
     return _detected
 
 
+def _is_ip(value):
+    import ipaddress
+    try:
+        ipaddress.ip_address(str(value).strip().strip("[]"))
+        return True
+    except ValueError:
+        return False
+
+
 def _endpoint(node, public_host):
-    """客户端实际连接的 (host, port, security)：nginx 档走域名+TLS 入口。"""
+    """客户端实际连接的 (host, port, security)，按模式区分（见模块头）。
+
+    直连：公网 IP + 节点端口，SNI 在产物 tlsSettings/链接 sni 参数里
+    保留证书域名正常验签。CDN/Argo：域名 + external_port(443)。
+    nginx 入口：域名 + external_port(443) + tls。
+    """
     meta = node.get("meta", {})
     if node.get("entry") == "nginx":
         host = meta.get("domain") or public_host or "127.0.0.1"
         return host, int(meta.get("external_port") or 443), "tls"
-    if public_host:
-        host = public_host
-    elif node.get("security") == "tls":
-        # cdn/argo attach 后 public_host 是隧道域名，产物必须指它；
-        # 否则 TLS 档连接地址须与证书域名一致，域名优先
-        host = (meta.get("public_host") if meta.get("cdn") else None) \
+    if meta.get("cdn"):
+        # CDN/Argo 模式：连接地址是边缘/隧道域名（public_host 优先，
+        # 其次显式传入、domain），端口 external_port 默认 443。
+        host = meta.get("public_host") or public_host \
             or meta.get("domain") or detect_public_host() or "127.0.0.1"
+        security = node["security"]
+        if security == "none":
+            # 边缘终结 TLS、明文回源：客户端连边缘必须 TLS，
+            # 产物写 security=none 会明文连 443 必失败（ENC 内层不变）。
+            security = "tls"
+        return host, int(meta.get("external_port") or 443), security
+    # 直连模式：连接地址只认 IP。显式 public_host 是 IP 时用它（NAT/
+    # 多 IP 指定出口），是域名时不用——域名可能经 Cloudflare 代理
+    # （非标端口不转发）或已失效，写进产物公网必不通；它只作
+    # SNI/证书域名（security_params.sni / meta.domain）。
+    explicit = public_host or meta.get("public_host") or ""
+    if explicit and _is_ip(explicit):
+        host = str(explicit).strip().strip("[]")
     else:
-        # Reality/明文直连档：域名只是证书/SNI 用途（批量时为 TLS 档
-        # 必填），未必解析到本机；产物地址优先探测公网 IP，
-        # 否则跳过 --public-host 的用户拿到全连不上的域名链接。
-        host = detect_public_host() or meta.get("domain") or "127.0.0.1"
+        host = detect_public_host() or "127.0.0.1"
     # 明文 VLESS/Trojan（无 Encryption）内核只允许连私网地址，
     # 回环档产物必须指向 127.0.0.1，否则客户端配置被内核拒绝
     if node["protocol"] in ("vless", "trojan") \
             and node["security"] == "none" \
             and not node.get("advanced", {}).get("encryption"):
         host = "127.0.0.1"
-    port = int(meta.get("external_port") or node["port"])
-    security = node["security"]
-    if security == "none" and meta.get("cdn"):
-        # ARGO/CDN 边缘终结 TLS、明文回源：客户端连边缘必须 TLS，
-        # 产物写 security=none 会明文连 443 必失败（ENC 内层不变）。
-        security = "tls"
-    return host, port, security
+    # 直连端口就是节点监听端口；external_port 是 CDN/nginx 概念，
+    # 直连时忽略（旧 argo attach 残留的 443 不能污染直连产物）。
+    return host, int(node["port"]), node["security"]
 
 
 def _hostport(host, port):
@@ -324,7 +348,7 @@ def share_link(node, public_host=None):
             # 客户端读取，权威产物是出站 JSON（protocol-matrix 已标注）
             q = {"security": security}
             if security == "tls":
-                q["sni"] = sp.get("sni") or host
+                q["sni"] = sp.get("sni") or node.get("meta", {}).get("domain") or host
             elif security == "reality":
                 r = sp["reality"]
                 q.update({"sni": r["server_names"][0],
@@ -332,7 +356,7 @@ def share_link(node, public_host=None):
             link += "?" + urllib.parse.urlencode(q)
         return f"{link}#{name}"
     if protocol == "hysteria":
-        q = {"sni": sp.get("sni") or host, "alpn": "h3"}
+        q = {"sni": sp.get("sni") or node.get("meta", {}).get("domain") or host, "alpn": "h3"}
         pw = urllib.parse.quote(cred["password"], safe="")
         return f"hysteria2://{pw}@{hp}?{urllib.parse.urlencode(q)}#{name}"
     if protocol == "socks":
@@ -345,7 +369,7 @@ def share_link(node, public_host=None):
             link = f"socks://{hp}"
         if security == "tls":
             link += "?" + urllib.parse.urlencode(
-                {"security": "tls", "sni": sp.get("sni") or host})
+                {"security": "tls", "sni": sp.get("sni") or node.get("meta", {}).get("domain") or host})
         return f"{link}#{name}"
     if protocol == "http":
         scheme = "https" if security == "tls" else "http"

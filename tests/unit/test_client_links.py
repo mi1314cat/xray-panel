@@ -120,7 +120,9 @@ class TestLinkRoundtrip(unittest.TestCase):
             outbound, _ = links.parse_link(gen_client.share_link(node))
         self.assertEqual(outbound["settings"]["address"], "203.0.113.10")
 
-    def test_tls_link_host_keeps_domain(self):
+    def test_tls_direct_link_uses_ip_and_keeps_sni_domain(self):
+        # 直连 TLS：server 用公网 IP+节点端口（域名经 CF 代理时非标
+        # 端口不转发），SNI 保留证书域名正常验签
         from unittest import mock
         node = server_node("vless", "xhttp", "tls", {"uuid": UUID},
                            tp={"path": "/xh"}, sp=TLS_SP,
@@ -128,7 +130,42 @@ class TestLinkRoundtrip(unittest.TestCase):
         with mock.patch.object(gen_client, "detect_public_host",
                                return_value="203.0.113.10"):
             outbound, _ = links.parse_link(gen_client.share_link(node))
-        self.assertEqual(outbound["settings"]["address"], "example.com")
+        self.assertEqual(outbound["settings"]["address"], "203.0.113.10")
+        self.assertEqual(outbound["settings"]["port"], 20001)
+        self.assertEqual(
+            outbound["streamSettings"]["tlsSettings"]["serverName"],
+            "example.com")
+
+    def test_tls_direct_ignores_domain_public_host(self):
+        # 直连模式 public_host 填域名（含已失效域名）不作连接地址
+        from unittest import mock
+        node = server_node(
+            "trojan", "raw", "tls", {"password": "secret"}, sp=TLS_SP,
+            meta={"domain": "example.com",
+                  "public_host": "dead-tunnel.example.com",
+                  "external_port": 443})
+        with mock.patch.object(gen_client, "detect_public_host",
+                               return_value="203.0.113.10"):
+            outbound = gen_client.outbound(node, "dead-tunnel.example.com")
+        self.assertEqual(outbound["settings"]["address"], "203.0.113.10")
+        self.assertEqual(outbound["settings"]["port"], 20001)
+
+    def test_cdn_mode_uses_domain_443(self):
+        # CDN/Argo 模式才用域名+external_port，SNI 为边缘域名
+        node = server_node(
+            "vless", "xhttp", "tls", {"uuid": UUID},
+            tp={"path": "/xh", "host": "tunnel.example.com"},
+            sp={"sni": "tunnel.example.com"},
+            meta={"domain": "origin.example.com",
+                  "public_host": "tunnel.example.com",
+                  "cdn": True, "external_port": 443})
+        outbound, _ = links.parse_link(gen_client.share_link(node))
+        self.assertEqual(outbound["settings"]["address"],
+                         "tunnel.example.com")
+        self.assertEqual(outbound["settings"]["port"], 443)
+        self.assertEqual(
+            outbound["streamSettings"]["tlsSettings"]["serverName"],
+            "tunnel.example.com")
 
     def test_explicit_public_host_wins(self):
         node = server_node("vless", "raw", "reality", {"uuid": UUID},

@@ -360,11 +360,80 @@ def validate_combo(p):
         except (TypeError, ValueError):
             raise UsageError(f"external_port 不是数字: {p['external_port']}",
                              code="BAD_PORT")
-        if not 1 <= ep <= 65535:
+        if ep == 0:
+            p["external_port"] = None  # 0 = 清除（detach 回直连）
+        elif not 1 <= ep <= 65535:
             raise ValidationError(f"external_port 超出范围: {ep}",
                                   code="BAD_PORT")
-        p["external_port"] = ep
+        else:
+            p["external_port"] = ep
     return p
+
+
+def validate_tls_cert(p):
+    """TLS 节点证书必须与 SNI 域名匹配（2026-12-30 根治）。
+
+    直连模式客户端以 SNI 验签：证书 SAN/CN 不含 SNI 的节点生成出来
+    必不可用（实测多例），禁止静默生成。
+    处理顺序：① 现证书匹配则通过；② 不匹配/过期/不配对时，在已
+    发现证书里自动选一张与 SNI 匹配且校验通过的（p 里换
+    cert_file/key_file 并记 cert_auto_selected 供上层警告）；
+    ③ 选不到则明确报错拒绝创建/修改。
+    CDN/Argo 模式（cdn=true 且 SNI 是边缘域名、与源站 domain 不同）
+    客户端验的是边缘证书，源站证书只须与 domain 匹配，按 domain 校验。
+    本函数不并入 validate_combo（纯组合校验不读证书文件），由
+    add/modify/batch 预校验显式调用。
+    """
+    if p.get("security") != "tls":
+        return p
+    from . import cert as cert_mod
+    from .errors import XCoreError
+    domain = (p.get("domain") or "").strip().lower()
+    sni = (p.get("sni") or domain).strip().lower()
+    if not sni:
+        raise UsageError("TLS 节点缺少 SNI/域名，无法校验证书匹配",
+                         code="MISSING_PARAM")
+    p["sni"] = sni
+    # 校验目标：直连看 SNI；CDN 边缘 SNI 与源站域名不同时看源站域名
+    target = domain if (p.get("cdn") and domain and sni != domain) else sni
+    try:
+        cert_mod.check_cert(domain=target, cert_file=p.get("cert_file"),
+                            key_file=p.get("key_file"))
+        return p
+    except XCoreError as first_error:
+        found = None
+        try:
+            found = cert_mod.find_for_domain(target)
+        except XCoreError:
+            found = None
+        if found and found.get("key_file") \
+                and found.get("cert_file") != p.get("cert_file"):
+            try:
+                cert_mod.check_cert(domain=target,
+                                    cert_file=found["cert_file"],
+                                    key_file=found["key_file"])
+            except XCoreError:
+                found = None
+            else:
+                p["cert_auto_selected"] = {
+                    "for_domain": target,
+                    "from_cert_file": p.get("cert_file"),
+                    "cert_file": found["cert_file"],
+                    "key_file": found["key_file"],
+                }
+                p["cert_file"] = found["cert_file"]
+                p["key_file"] = found["key_file"]
+                return p
+        raise ValidationError(
+            f"TLS 证书与 SNI 域名不匹配，拒绝生成不可用节点："
+            f"SNI={sni} 校验域名={target} 证书={p.get('cert_file')}；"
+            f"{first_error.message}；已搜索已发现证书，未找到 "
+            f"{target} 的可用证书，请换与 SNI 匹配的 "
+            "--cert-file/--key-file 或改 --sni 为证书域名",
+            code=getattr(first_error, "code", None)
+            or "CERT_DOMAIN_MISMATCH",
+            detail={"sni": sni, "domain": domain, "target": target,
+                    "cert_file": p.get("cert_file")}) from first_error
 
 
 # 高级可选参数（官方复审补齐）：默认值取官方推荐/内核默认，用户可改；
