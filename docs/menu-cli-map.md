@@ -6,7 +6,7 @@
 `tests/contract/test_phase7_menu.py` 校验每项标注的 CLI 路径真实存在于
 `cli.py` 的 USAGE 中，且每项都有独立处理函数（无死选项）。
 
-菜单共 51 项（服务端 21 / 客户端 26 / 系统 4）。结构：顶层分类（1 服务端 / 2 客户端 / 3 系统 / 0 退出），子菜单内
+菜单共 55 项（服务端 23 / 客户端 28 / 系统 4；WARP 为服务端内子菜单）。结构：顶层分类（1 服务端 / 2 客户端 / 3 系统 / 0 退出），子菜单内
 0 返回上一级。旧版扁平 1-16 编号已重排为分类子菜单，全部旧功能仍可达
 （旧 1-3 → 服务端 1/4/16，旧 4-6 → 服务端 12/14/15，旧 7-9 → 客户端
 1/2/3，旧 10-12 → 客户端 13/14/15，旧 13-16 → 客户端 16/17/18/19）。
@@ -41,6 +41,7 @@
 | 服务端 → 19) 出站列表 | `xcore server outbound list` | `server.settings.outbound_list` |
 | 服务端 → 20) 路由查看 | `xcore server routing show` | `server.settings.routing_show` |
 | 服务端 → 21) DNS 查看 | `xcore server dns show` | `server.settings.dns_show` |
+| 服务端 → 23) WARP 子菜单（状态/ensure/标记/域名/开关/清理） | `xcore server warp status` 等子命令 | `server.warp.*` |
 
 ## 客户端
 

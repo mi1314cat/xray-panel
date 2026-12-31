@@ -49,7 +49,7 @@ NEVER_TOUCH = ("SSH 配置与端口（22/2222）", "Nginx 既有站点与配置"
 UPDATE_REPO = os.environ.get("XCORE_REPO", "mi1314cat/xray-panel")
 UPDATE_REF = os.environ.get("XCORE_REF", "main")
 _DATA_MARKERS = ("nodes", "conf.d", "out", "state.json", "settings.json",
-                 "share", "certs", "backups")
+                 "warp.json", "share", "certs", "backups")
 
 
 def _systemd_dir() -> Path:
@@ -606,6 +606,19 @@ def _collect_targets(role, mode):
         if mode != "kernel-only":
             warnings.append("程序文件为双角色共用，删除后另一角色服务"
                             "将无法运行（其数据已保留）")
+    # warp-core 独立目录（程序+独立账号凭据）不随 xcore 卸载删除：
+    # keep-data 时 warp.json/配置引用保留、重装即恢复；purge 时
+    # xcore 侧引用随数据根删除，不留悬空。卸载 warp-core 本身前
+    # 先 xcore server warp cleanup / uninstall-check。
+    warp_home = home / "warp-core-home"
+    if warp_home.exists():
+        kept.append({"path": str(warp_home), "kind": "warp-core-home",
+                     "note": "warp-core 独立目录保留（凭据不随 xcore "
+                             "卸载删除）；卸载 warp-core 前先清理引用"})
+        warnings.append(
+            "warp-core 独立目录保留未删；如需卸载 warp-core，"
+            "先 xcore --yes server warp cleanup 清引用回直连"
+            "（purge 时 xcore 侧引用已随数据根删除）")
     kept.append({"path": str(home), "kind": "home",
                  "note": "安装根目录保留（内含保留数据/私有资产时不删；"
                          "为空时可人工删除）"})

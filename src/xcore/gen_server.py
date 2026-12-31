@@ -9,13 +9,20 @@ credentials 以便 state.redact 脱敏。
 from . import gen_advanced
 
 
-def base_config():
+def base_config(nodes=None):
     # 出站/路由/DNS 来自 server/settings.py：用户规则在前、
     # Freedom 私网阻断默认规则在后（设计 §4.3.13），dns 有 servers 才输出。
-    from .server import settings
+    # WARP 启用（标记/域名）时再合并 warp-core 片段（规则前置，
+    # 落地>域名>标记>直连）；未启用原样返回，不调用 warp-core，
+    # 没装 warp-core 建节点正常。nodes 须传管线期望节点集（新节点
+    # 尚未落盘时 list_nodes 读不到）。
+    from . import state
+    from .server import settings, warp
     config = {"log": {"loglevel": "warning"}, "inbounds": []}
     config.update(settings.base_fragment())
-    return config
+    if nodes is None:
+        nodes = state.list_nodes()
+    return warp.merge_config(config, nodes)
 
 
 def _alpn(node):

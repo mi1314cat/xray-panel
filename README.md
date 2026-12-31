@@ -1,6 +1,6 @@
 # X Core
 
-独立的 Xray Core 管理项目（当前版本 0.6.8，见 `VERSION`）：统一入口
+独立的 Xray Core 管理项目（当前版本 0.6.9，见 `VERSION`）：统一入口
 `xcore`，交互菜单与非交互 CLI 共用同一套 Python 核心函数，服务端与
 客户端同一程序、按子命令分角色。内核只用 XTLS 官方构建（基线
 v26.12.22，SHA256 校验 + 版本锁定）。
@@ -180,3 +180,28 @@ VLESS 档默认开 ENC（VLESS Encryption，ML-KEM-768 后量子会话加密，
 `docs/integration.md`：XHTTP extra/上下行分离 downloadSettings/xmux/
 padding、REALITY fingerprint/spiderX、TLS alpn/minVersion/cipherSuites、
 gRPC/WS 参数、Hysteria 拥塞（finalmask.quicParams）。
+
+## WARP 出口标记（可选增强，0.6.9）
+
+接入独立项目 warp-core：标记节点/指定域名走 WARP IPv4 出口，未标记走
+原服务器 IP；已有落地链优先于 WARP，落地故障自动切 WARP（默认开）；
+WARP 故障自动回原 IPv4（fail-open 默认开，可关为 closed）。只影响出站，
+不碰入站/SSH/系统路由。菜单「服务端 → WARP 子菜单」或 CLI：
+
+```bash
+xcore --json server warp status
+xcore --json server warp mark <node> on|off
+xcore --json server warp domain add|remove|list [域名]
+xcore --json server warp fail-open on|off
+xcore --json server warp landing-failover on|off
+xcore --json server warp auto-install on|off
+xcore --json server warp ensure|uninstall-check
+xcore --json --yes server warp cleanup   # 清引用回直连（卸载 warp-core 前）
+```
+
+安装顺序：①没装 warp-core 建节点正常、WARP 选项提示未安装；
+②启用标记/域名时自动一键安装+注册（独立账号，装到
+`<xcore home>/warp-core-home`；`XCORE_WARP_AUTO_INSTALL=0` 可关）；
+③先内核后 WARP 不重建节点、先 WARP 后内核直接可用；
+④卸载 WARP 前先 cleanup 清引用，不留悬空；
+⑤升级/重装不覆盖凭据。状态存 `server/warp.json`，改动走配置管线事务。

@@ -12,7 +12,7 @@ from . import gen_client, gen_server, kernel, paths, service, state
 from .errors import NotFoundError, RuntimeFailure
 
 SNAPSHOT_DIRS = ("nodes", "conf.d", "out", "share", "certs", "landing")
-SNAPSHOT_FILES = ("state.json", "ports.json", "settings.json")
+SNAPSHOT_FILES = ("state.json", "ports.json", "settings.json", "warp.json")
 
 
 @contextmanager
@@ -113,7 +113,7 @@ def _build_staging(nodes):
     (staging / "conf.d").mkdir(parents=True)
     (staging / "out").mkdir(parents=True)
     state.atomic_write_json(staging / "conf.d" / "00-base.json",
-                            gen_server.base_config())
+                            gen_server.base_config(nodes))
     for node in nodes:
         state.atomic_write_json(staging / "conf.d" / f"{node['id']}.json",
                                 gen_server.inbound_fragment(node))

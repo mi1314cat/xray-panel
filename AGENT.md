@@ -30,3 +30,17 @@ bash <(curl -fsSL https://raw.githubusercontent.com/mi1314cat/xray-panel/main/in
 - 透明代理（TUN/TPROXY）默认不接管网络，显式开启、带确认窗口与自动回滚；两者互斥。
 - 私有客户端 Web UI 不入公开仓；仓库不含密钥、真实证书私钥、服务器信息。
 - 改网络/防火墙/路由前先武装回滚并保证 SSH 直连旁路；不要动无关服务。
+
+## WARP 接入（warp-core 可选增强，0.6.9）
+
+只调用 warp-core CLI/JSON 契约，不实现注册/WireGuard。独立账号：
+`WARP_CORE_HOME=<xcore home>/warp-core-home`（`XCORE_WARP_CORE_HOME` 可覆盖）。
+命令：`xcore --json server warp status|ensure|mark <node> on|off|domain add|remove|list [域名]|fail-open on|off|landing-failover on|off|auto-install on|off|uninstall-check|cleanup`（cleanup 须 `--yes`；uninstall-check 有引用退出 1）。
+默认：fail-open 开（WARP 坏回原 IPv4）、落地故障切 WARP 开、自动安装开、IPv4-only。优先级落地 > 域名 > 标记 > 直连；落地链 = 现有无条件入站路由规则指向的非 direct 出站。状态存 `server/warp.json`。
+
+安装顺序五条：
+1. 没装 warp-core：建节点正常走原出口，WARP 选项明确提示未安装，不假成功、不阻断。
+2. 启用标记/域名时 ensure 检测缺失自动一键安装+注册；`XCORE_WARP_AUTO_INSTALL=0` 或 `auto-install off` 可关，关时明确报错。
+3. 先内核后 warp-core：已有节点不重建，启用时补出站+规则重载；先 warp-core 后内核：检测到直接可用。
+4. 卸载 warp-core 前先 `server warp cleanup` 清引用回直连（或 uninstall-check 门禁），不留悬空；xcore 卸载不删 warp-core-home，purge 删 xcore 侧引用。
+5. 升级/重装不覆盖 warp-core state 凭据。

@@ -203,3 +203,18 @@ class TestLinkRoundtrip(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestMlkemEncryptionRoundtrip(unittest.TestCase):
+    def test_full_length_encryption_segment_preserved(self):
+        # 真实 ML-KEM 段长 1579 字符且含 -_，链接生成/解析不得截断或改写
+        seg = ("Ab3-_xY9" * 198)[:1579]
+        enc = f"mlkem768x25519plus.native.0rtt.{seg}"
+        node = server_node("vless", "raw", "reality", {"uuid": UUID},
+                           sp=REALITY_SP,
+                           adv={"flow": "xtls-rprx-vision",
+                                "encryption": enc})
+        link = gen_client.share_link(node, "203.0.113.10")
+        outbound, _ = links.parse_link(link)
+        self.assertEqual(outbound["settings"]["encryption"], enc)
+        self.assertEqual(len(outbound["settings"]["encryption"]), 1610)

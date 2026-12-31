@@ -362,6 +362,7 @@ xcore --json --yes server node del <id>  # 无 TTY 必须 --yes
 | 服务端出站 | `server outbound add --tag T --protocol P --file F` | `server outbound del --tag T --yes` | `server outbound list` | `outbounds[]` | 走配置管线，失败回滚 |
 | 服务端路由 | `server routing set [--rules-file F] [--block-private on\|off]` | `--block-private off` 须 --yes | `server routing show` | 规则/私网阻断状态 | 默认阻断私网 |
 | 服务端 DNS | `server dns set --servers a,b` | — | `server dns show` | `servers/queryStrategy` | |
+| WARP 出口 | `server warp mark <node> on` / `domain add D` / `fail-open on` / `landing-failover on` / `auto-install on` | 对应 `off`/`domain remove D`；`--yes server warp cleanup` 清全部引用 | `server warp status` / `domain list` / `uninstall-check` | `installed/registered/marked_nodes/domains/fail_open/landing_failover/auto_install` | warp-core 可选增强，默认三开+IPv4-only；没装建节点正常，启用时 ensure 自动装（可关）；优先级落地>域名>标记>直连；卸载 warp-core 前 cleanup |
 | 客户端入口 | `client inbound set [--socks-port N] [--http-port N] [--lan --yes]` | `--no-socks/--no-http`（不可全关） | `client inbound show` | `listen/socks_port/http_port/udp` | 默认回环；LAN 须 --yes |
 | 客户端路由 | `client routing set --mode proxy\|direct\|rule` | `--mode direct` | `client routing show` | `mode/domain_strategy/rules` | 透明代理开启时终局强制 proxy |
 | 客户端 DNS | `client dns set --servers a,b` | — | `client dns show` | `servers/query_strategy` | 透明代理时 53 捕获进 dns-out |

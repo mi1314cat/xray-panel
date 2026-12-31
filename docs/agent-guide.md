@@ -110,6 +110,16 @@ entry=nginx 节点只建回环入站（19000 段），location 插入必须另�
 - Freedom 私网阻断默认开；关闭须 `routing set --block-private off` 且 `--yes`。
 - 以上改动全部走配置管线（快照→内核校验→原子替换→重启→健康检查→失败回滚）。
 
+## WARP（warp-core 可选增强，0.6.9）
+
+- `xcore --json server warp status|ensure|uninstall-check`（uninstall-check 有引用退出 1）
+- `xcore --json server warp mark <node> on|off` / `domain add|remove|list [域名]`
+- `xcore --json server warp fail-open|landing-failover|auto-install on|off`（三者默认开）
+- `xcore --json --yes server warp cleanup`（清标记/域名引用回直连，卸载 warp-core 前调用）
+- 优先级落地 > 域名 > 标记 > 直连；落地链为现有无条件入站路由规则指向的非 direct 出站；IPv4-only，DNS 防泄漏合并 warp-core gen dns。
+- 独立账号 `WARP_CORE_HOME=<xcore home>/warp-core-home`（`XCORE_WARP_CORE_HOME`/`XCORE_WARP_CORE_BIN` 可覆盖）；状态 `server/warp.json`。
+- 安装顺序五条：①没装建节点正常、WARP 提示未安装不假成功；②启用标记/域名 ensure 自动一键安装+注册（`XCORE_WARP_AUTO_INSTALL=0` 可关）；③先内核后 WARP 不重建节点、先 WARP 后内核直接可用；④卸载 WARP 前 cleanup 清引用不留悬空，xcore 卸载不删 warp-core-home；⑤升级不覆盖凭据。
+
 ## 生命周期
 
 - `xcore --json install --role server|client --non-interactive`

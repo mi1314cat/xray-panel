@@ -14,6 +14,7 @@ from .server import landing as server_landing
 from .server import nodes as server_nodes
 from .server import settings as server_settings
 from .server import share as server_share
+from .server import warp as server_warp
 
 NODE_ADD_USAGE = """用法: xcore server node add (--preset <档位> | --protocol P --transport T --security S) [参数]
 参数: --name --port --listen --domain --public-host --sni
@@ -44,7 +45,7 @@ def server_cmd(argv, yes, dry_run=False):
     if not argv:
         raise UsageError(
             "用法: xcore server node|preset|batch|cert|nginx|share|"
-            "fallback|landing|outbound|routing|dns|service ...",
+            "fallback|landing|outbound|routing|dns|warp|service ...",
             code="MISSING_PARAM")
     domain, rest = argv[0], argv[1:]
     if domain == "preset":
@@ -111,6 +112,8 @@ def server_cmd(argv, yes, dry_run=False):
         return landing_cmd(rest, yes)
     if domain in ("outbound", "routing", "dns"):
         return settings_cmd(domain, rest, yes)
+    if domain == "warp":
+        return warp_cmd(rest, yes)
     raise UsageError(f"未知 server 子命令: {domain}", code="UNKNOWN_COMMAND")
 
 
@@ -480,3 +483,80 @@ def node_cmd(argv, yes):
         opts["yes"] = yes
         return server_nodes.modify_node(node_id, opts)
     raise UsageError(f"未知 node 子命令: {action}", code="UNKNOWN_COMMAND")
+
+
+WARP_USAGE = ("用法: xcore server warp status|ensure|"
+              "mark <node> on|off|domain add|remove|list [域名]|"
+              "fail-open on|off|landing-failover on|off|"
+              "auto-install on|off|uninstall-check|cleanup")
+
+
+def _on_off(value, what):
+    v = str(value or "").lower()
+    if v in ("on", "enable", "enabled", "true", "1", "yes"):
+        return True
+    if v in ("off", "disable", "disabled", "false", "0", "no"):
+        return False
+    raise UsageError(f"{what} 只接受 on|off，收到: {value!r}",
+                     code="BAD_PARAM")
+
+
+def warp_cmd(argv, yes):
+    """WARP（warp-core 可选增强）：没装时 status 如实报未安装，
+    mark on/domain add 触发 ensure（自动装可关，关时明确报错）。"""
+    if not argv:
+        raise UsageError(WARP_USAGE, code="MISSING_PARAM")
+    action, rest = argv[0], argv[1:]
+    if action == "status":
+        if rest:
+            raise UsageError(f"未知参数: {rest[0]}", code="UNKNOWN_OPTION")
+        return {"warp": server_warp.status()}
+    if action == "ensure":
+        if rest:
+            raise UsageError(f"未知参数: {rest[0]}", code="UNKNOWN_OPTION")
+        return {"warp": server_warp.ensure()}
+    if action == "mark":
+        if len(rest) != 2:
+            raise UsageError("用法: xcore server warp mark <node> on|off",
+                             code="MISSING_PARAM")
+        return server_warp.mark_node(rest[0], _on_off(rest[1], "mark"))
+    if action == "domain":
+        if not rest:
+            raise UsageError(
+                "用法: xcore server warp domain add|remove|list [域名]",
+                code="MISSING_PARAM")
+        sub, args = rest[0], rest[1:]
+        if sub == "list":
+            if args:
+                raise UsageError(f"未知参数: {args[0]}",
+                                 code="UNKNOWN_OPTION")
+            return server_warp.domain_list()
+        if sub in ("add", "remove", "del"):
+            if len(args) != 1:
+                raise UsageError(
+                    f"用法: xcore server warp domain {sub} <域名>",
+                    code="MISSING_PARAM")
+            fn = server_warp.domain_add if sub == "add" \
+                else server_warp.domain_remove
+            return fn(args[0])
+        raise UsageError(f"未知 warp domain 子命令: {sub}",
+                         code="UNKNOWN_COMMAND")
+    if action in ("fail-open", "landing-failover", "auto-install"):
+        if len(rest) != 1:
+            raise UsageError(f"用法: xcore server warp {action} on|off",
+                             code="MISSING_PARAM")
+        return server_warp.set_switch(action.replace("-", "_"),
+                                      _on_off(rest[0], action))
+    if action == "uninstall-check":
+        if rest:
+            raise UsageError(f"未知参数: {rest[0]}", code="UNKNOWN_OPTION")
+        result = server_warp.uninstall_check()
+        # 有引用退出 1 供卸载脚本门禁；无引用 0
+        return result, 0 if result["can_uninstall"] else 1
+    if action == "cleanup":
+        if rest:
+            raise UsageError(f"未知参数: {rest[0]}", code="UNKNOWN_OPTION")
+        _require_yes(yes, "清理全部 WARP 引用回直连")
+        return server_warp.cleanup_references()
+    raise UsageError(f"未知 warp 子命令: {action}\n{WARP_USAGE}",
+                     code="UNKNOWN_COMMAND")

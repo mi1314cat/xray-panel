@@ -17,6 +17,7 @@ from .server import landing as server_landing
 from .server import nodes as server_nodes
 from .server import settings as server_settings
 from .server import share as server_share
+from .server import warp as server_warp
 from .client import core as client_core
 from .client import nodes as client_nodes
 from .client import subscriptions as client_subs
@@ -381,6 +382,136 @@ def _server_dns_show():
     _dump(server_settings.dns_show())
 
 
+def _server_warp_status():
+    st = server_warp.status()
+    if not st["installed"]:
+        print("warp-core 未安装：WARP 标记/域名不可用，建节点正常走原出口；"
+              "选「安装/注册」或启用标记/域名时自动一键安装"
+              + ("" if st["auto_install"] else "（自动安装已关）"))
+    elif not st["registered"]:
+        print("warp-core 已安装未注册：启用标记/域名时自动注册（独立账号）")
+    _dump({"warp": st})
+
+
+def _server_warp_ensure():
+    if not _confirm("检测并自动安装/注册 warp-core（独立账号）"):
+        return
+    _dump({"warp": server_warp.ensure()})
+
+
+def _server_warp_mark():
+    marked = set(server_warp.status()["marked_nodes"])
+    for n in server_nodes.list_nodes():
+        print(f"{'[WARP]' if n['id'] in marked else '[直连]'} "
+              f"{n['id']}  {n['name']}  {n['protocol']}/"
+              f"{n['transport']}/{n['security']}  :{n['port']}")
+    node_id = _ask("节点 id（回车取消）: ")
+    if not node_id:
+        return
+    raw = _ask("标记 on/off: ").lower()
+    if raw not in ("on", "off"):
+        print("只接受 on/off", file=sys.stderr)
+        return
+    if raw == "on" and not server_warp.status()["installed"]:
+        print("warp-core 未安装：将先自动一键安装+注册（自动安装关时报错）")
+    _dump(server_warp.mark_node(node_id, raw == "on"))
+
+
+def _server_warp_domain_list():
+    _dump(server_warp.domain_list())
+
+
+def _server_warp_domain_add():
+    domain = _ask("域名（回车取消）: ")
+    if not domain:
+        return
+    if not server_warp.status()["installed"]:
+        print("warp-core 未安装：将先自动一键安装+注册（自动安装关时报错）")
+    _dump(server_warp.domain_add(domain))
+
+
+def _server_warp_domain_remove():
+    _server_warp_domain_list()
+    domain = _ask("要移除的域名（回车取消）: ")
+    if not domain:
+        return
+    _dump(server_warp.domain_remove(domain))
+
+
+def _warp_switch_item(name, label):
+    def handler():
+        st = server_warp.status()
+        key = name.replace("-", "_")
+        print(f"{label} 当前: {'开' if st[key] else '关'}")
+        raw = _ask("设为 on/off（回车取消）: ").lower()
+        if not raw:
+            return
+        if raw not in ("on", "off"):
+            print("只接受 on/off", file=sys.stderr)
+            return
+        _dump(server_warp.set_switch(key, raw == "on"))
+    return handler
+
+
+def _server_warp_uninstall_check():
+    _dump(server_warp.uninstall_check())
+
+
+def _server_warp_cleanup():
+    if not _confirm("清理全部 WARP 标记/域名引用回直连"):
+        return
+    _dump(server_warp.cleanup_references())
+
+
+def _server_warp_menu():
+    """WARP 子菜单（等价 CLI 见每项标注）。"""
+    items = [
+        ("状态", "server warp status", _server_warp_status),
+        ("安装/注册（ensure）", "server warp ensure",
+         _server_warp_ensure),
+        ("节点标记开关", "server warp mark", _server_warp_mark),
+        ("域名名单", "server warp domain", _server_warp_domain_list),
+        ("域名添加", "server warp domain", _server_warp_domain_add),
+        ("域名移除", "server warp domain", _server_warp_domain_remove),
+        ("fail-open 开关（WARP 坏回原 IPv4，默认开）",
+         "server warp fail-open",
+         _warp_switch_item("fail-open", "fail-open")),
+        ("落地故障切 WARP 开关（默认开）",
+         "server warp landing-failover",
+         _warp_switch_item("landing-failover", "落地故障切 WARP")),
+        ("自动安装开关（默认开）", "server warp auto-install",
+         _warp_switch_item("auto-install", "自动安装")),
+        ("卸载前引用检查", "server warp uninstall-check",
+         _server_warp_uninstall_check),
+        ("清理引用回直连", "server warp cleanup",
+         _server_warp_cleanup),
+    ]
+    while True:
+        st = server_warp.status()
+        print("\n=== X Core · 服务端 · WARP ===")
+        print(f"warp-core: {'已安装 ' + str(st['version'] or '') if st['installed'] else '未安装'}"
+              f" / {'已注册' if st['registered'] else '未注册'}"
+              f"；标记 {len(st['marked_nodes'])} 节点"
+              f"；域名 {len(st['domains'])} 条")
+        for i, (label, cli_path, _fn) in enumerate(items, 1):
+            print(f"{i}) {label} (xcore {cli_path})")
+        print("0) 返回")
+        choice = _ask("请选择: ")
+        if choice == "0":
+            return
+        if not (choice.isdigit() and 1 <= int(choice) <= len(items)):
+            print("无效选择", file=sys.stderr)
+            continue
+        try:
+            items[int(choice) - 1][2]()
+        except _MenuExit:
+            raise
+        except XCoreError as e:
+            print(f"操作失败[{e.code}]: {e.message}", file=sys.stderr)
+        except Exception as e:  # noqa: BLE001
+            print(f"操作失败: {e}", file=sys.stderr)
+
+
 # ---------------------------------------------------------------- 客户端
 
 def _client_node_list():
@@ -601,6 +732,8 @@ MENU = [
         ("路由查看", "server routing show", _server_routing_show),
         ("DNS 查看", "server dns show", _server_dns_show),
         ("吊销分享", "server share revoke", _server_share_revoke),
+        ("WARP 子菜单（标记/域名/开关）", "server warp status",
+         _server_warp_menu),
     ]),
     ("客户端", [
         ("节点列表", "client node list", _client_node_list),

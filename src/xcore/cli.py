@@ -23,7 +23,7 @@ from .cli_common import (NODE_FLAG_OPTS, NODE_VALUE_OPTS, SECRET_ARGV,
                          parse_opts)
 from .cli_server import (NODE_ADD_USAGE, _apply_settings_change, cert_cmd,
                          fallback_cmd, landing_cmd, nginx_cmd, node_cmd,
-                         server_cmd, settings_cmd, share_cmd)
+                         server_cmd, settings_cmd, share_cmd, warp_cmd)
 from .client import core as client_core
 from .client import subscriptions as client_subs
 from .client import tproxy as client_tproxy
@@ -58,6 +58,8 @@ USAGE = """用法: xcore [--json] [--yes] [--dry-run] <命令> [参数]
   server outbound list|add|del
   server routing show|set
   server dns show|set
+  server warp status|ensure|cleanup|uninstall-check
+  server warp mark|domain|fail-open|landing-failover|auto-install
   server service start|stop|restart|status|logs
   client node add|del|list|show|rename|switch|test
   client subscription add|list|update|del
@@ -285,6 +287,12 @@ def dispatch(argv, yes, dry_run):
                         "Reality/UDP/裸 TCP/nginx 入口明确 UNSUPPORTED"},
             "server.share.create": {"supported": True},
             "server.share.list": {"supported": True},
+            "server.warp": {
+                "supported": True,
+                "note": "warp-core 可选增强：status|ensure|mark|domain|"
+                        "fail-open|landing-failover|auto-install|"
+                        "uninstall-check|cleanup；没装建节点正常，"
+                        "启用标记/域名时 ensure 自动装（可关）"},
         }}, 0
     if cmd == "status":
         opts, pos = parse_opts(rest, {"--role"})

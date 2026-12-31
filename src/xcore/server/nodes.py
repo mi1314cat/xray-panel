@@ -410,11 +410,12 @@ def delete_node(node_id):
             nginx_result = nginx_insert.remove(domain, path)
     nodes = [n for n in state.list_nodes() if n["id"] != node_id]
     result = pipeline.apply_nodes(nodes, label=f"del {node_id}")
-    from . import share
+    from . import share, warp
     share_result = share.prune_missing_nodes()
     out = {"deleted": node_id, "backup_id": result["backup_id"],
            "health": result["health"], "nginx": nginx_result,
-           "share_prune": share_result}
+           "share_prune": share_result,
+           "warp_prune": warp.prune_missing_nodes()}
     if (existing.get("advanced") or {}).get("fallbacks"):
         out["landing"] = "未停（删回落节点不动 landing 服务本身）"
     return out
